@@ -3,7 +3,7 @@ Contributors:      itmaroon
 Tags:              shopify, ecommerce, checkout, inventory, cart
 Requires at least: 6.4
 Tested up to:      7.1
-Stable tag:        3.0.2
+Stable tag:        3.1.0
 Requires PHP:      8.2
 License:           GPL-2.0-or-later
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -127,6 +127,14 @@ You need the Customer Account API (new Customer Accounts) enabled and a Headless
 5. (Optional) Customer login flow (Headless)
 
 == Changelog ==
+= 3.1.0 =
+- Added support for Shopify apps created in the Dev Dashboard: the Admin API token is issued with the client credentials grant when no fixed token is saved. Client ID and client secret can be entered in the settings.
+- Settings are saved even when a required field is missing (the missing fields are reported), a store domain typed with "https://" is accepted, and an empty token keeps the saved one.
+- Carts are now created with the store's country code, so a cart made from a development machine is no longer treated as a US cart (which dropped the quantity to 0 for stores selling only in other markets).
+- Customers: a Shopify customer is created with the WordPress first and last name before the identity check, an existing customer is linked by e-mail, and failures return clearer reasons.
+- Product synchronization targets ACTIVE products instead of products published to the Online Store channel, so products published only to the Headless channel are no longer left out.
+- Updated the Japanese translation.
+
 = 3.0.2 =
 - Cart and Products view scripts import from `itmar-block-packages/front`, so the block editor bundle is no longer served to visitors.
 
@@ -186,6 +194,9 @@ You need the Customer Account API (new Customer Accounts) enabled and a Headless
 * Customer Accounts (Headless) integration support.
 
 == Upgrade Notice ==
+= 3.1.0 =
+Adds Dev Dashboard app support and fixes product visibility and cart country handling for headless stores. No configuration changes are required.
+
 = 3.0.2 =
 Reduces the front-end JavaScript served to visitors. No configuration changes are required.
 
