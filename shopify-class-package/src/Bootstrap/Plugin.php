@@ -17,11 +17,18 @@ final class Plugin
 {
     public function boot(): void
     {
+        \Itmar\ShopifyClassPackage\Support\SiteSettings::register();
+        \Itmar\ShopifyClassPackage\Infrastructure\Demo\PlaygroundExperience::init();
+        if (\Itmar\ShopifyClassPackage\Infrastructure\Demo\Commerce::enabled()) {
+            (new \Itmar\ShopifyClassPackage\Infrastructure\Demo\Commerce())->boot();
+            return;
+        }
         ShopifyApi::registerMonitoring();
         // 固定トークンが無ければ、クライアント資格情報で発行したトークンを供給する
         AdminAccessToken::register();
         CommerceQueue::instance()->registerHooks();
         (new CommerceSyncPage())->register();
+        (new \Itmar\ShopifyClassPackage\Interface\Admin\PlaygroundPage())->register();
 
         add_action('init', function () {
             (new CustomerController())->registerAjax();

@@ -4,7 +4,7 @@ export interface ProductField {
 	block: string;
 }
 
-export type SerializedBlock = Record<string, unknown>;
+export type SerializedBlock = ReturnType<typeof import("itmar-block-packages").serializeBlockTree>;
 
 export interface ProductBlockAttributes {
 	pickupId: string;

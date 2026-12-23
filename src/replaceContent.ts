@@ -1,4 +1,5 @@
 import { displayFormated, slideBlockSwiperInit } from "itmar-block-packages";
+import { formatShopifyMoney } from "./money";
 import {
 	isUnknownRecord,
 	type JQueryCollection,
@@ -40,7 +41,8 @@ function selectTemplateUnit(
 		retTemplate = templateUnits.eq(2);
 	else if (aspectRatio < 0.8 && itmNum % 2 === 0)
 		retTemplate = templateUnits.eq(3);
-	else retTemplate = templateUnits.eq(0);
+	// 正方形に近い画像・寸法未取得時も、横長用の奇数／偶数配置を使い分ける。
+	else retTemplate = templateUnits.eq((itmNum - 1) % 2);
 
 	return retTemplate && retTemplate.length ? retTemplate : templateUnits.eq(0);
 }
@@ -51,10 +53,7 @@ function selectTemplateUnit(
  * - edges は自動展開
  * - variant(variants.edges[0].node) も参照
  */
-function resolveFieldValue(
-	product: ProductData,
-	fieldKey: string,
-): unknown {
+function resolveFieldValue(product: ProductData, fieldKey: string): unknown {
 	// 第一層
 	let fieldData = product ? product[fieldKey] : undefined;
 
@@ -77,10 +76,10 @@ function resolveFieldValue(
 	// edges[] を自動展開
 	const value =
 		isUnknownRecord(fieldData) && Array.isArray(fieldData.edges)
-		? fieldData.edges.map((edge) =>
-				isUnknownRecord(edge) ? edge.node : undefined,
-			)
-		: fieldData;
+			? fieldData.edges.map((edge) =>
+					isUnknownRecord(edge) ? edge.node : undefined,
+			  )
+			: fieldData;
 
 	return value;
 }
@@ -185,9 +184,7 @@ export function replaceContent(
 			});
 
 			// ✅ 以降：sp_field_* に埋め込み（ここが省略されると「流れない」）
-			$template.find("[class*='sp_field_']").each(function (
-				this: HTMLElement,
-			) {
+			$template.find("[class*='sp_field_']").each(function (this: HTMLElement) {
 				const $el = $(this);
 
 				const classes = ($el.attr("class") || "").split(/\s+/);
@@ -210,21 +207,21 @@ export function replaceContent(
 						const text =
 							value == null
 								? ""
-								: (fieldKey === "price" ||
-										fieldKey === "compareAtPrice") &&
-								  amount
+								: (fieldKey === "price" || fieldKey === "compareAtPrice") &&
+								  amount != null
 								? amount
 								: value;
 
 						const displayText =
-							value != null
+							formatShopifyMoney(value) ??
+							(value != null
 								? displayFormated(
 										text,
 										$el.data("user_format"),
 										$el.data("free_format"),
 										$el.data("decimal"),
 								  )
-								: "";
+								: "");
 
 						heading.text(displayText);
 					}
@@ -312,9 +309,8 @@ export function replaceContent(
 				// 4) <p>（元コード踏襲）
 				if ($el.is("p")) {
 					const valueRecord = isUnknownRecord(value) ? value : null;
-					const text =
-						valueRecord?.amount != null ? valueRecord.amount : value;
-					$el.text(text);
+					const text = valueRecord?.amount != null ? valueRecord.amount : value;
+					$el.text(formatShopifyMoney(value) ?? text);
 					return;
 				}
 
@@ -374,10 +370,7 @@ export function replaceContent(
 							? imgData.image
 							: null;
 						if ($img.length && imgData?.mediaContentType === "IMAGE") {
-							$img.attr(
-								"src",
-								typeof image?.url === "string" ? image.url : "",
-							);
+							$img.attr("src", typeof image?.url === "string" ? image.url : "");
 							$img.attr(
 								"alt",
 								typeof image?.altText === "string" ? image.altText : "",

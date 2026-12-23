@@ -9,6 +9,12 @@
     "html": false
   },
   "attributes": {
+    "scrollMode": {
+      "type": "string",
+      "enum": [
+        "content"
+      ]
+    },
     "storefrontToken": {
       "type": "string"
     },

@@ -7,7 +7,7 @@
  * Description:       We provide blocks to build EC sites in cooperation with various EC companies.
  * Requires at least: 6.4
  * Requires PHP:      8.2
- * Version:           3.1.0
+ * Version:           3.1.1
  * Author:            Web Creator ITmaroon
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -81,7 +81,7 @@ function itmar_create_shopify_auth_callback_page()
 register_activation_hook(__FILE__, 'itmar_create_shopify_auth_callback_page');
 
 // ECプロバイダー共通キューのテーブル作成とCron停止処理。
-register_activation_hook(__FILE__, [
+if (!\Itmar\ShopifyClassPackage\Infrastructure\Demo\Commerce::enabled()) register_activation_hook(__FILE__, [
 	\Itmar\ShopifyClassPackage\Infrastructure\Queue\CommerceQueue::class,
 	'install',
 ]);
@@ -91,7 +91,7 @@ register_deactivation_hook(__FILE__, [
 ]);
 
 // プラグイン更新後も、固定ページが未作成ならコールバック前に補完する。
-add_action('init', 'itmar_create_shopify_auth_callback_page', 20);
+if (!\Itmar\ShopifyClassPackage\Infrastructure\Demo\Commerce::enabled()) add_action('init', 'itmar_create_shopify_auth_callback_page', 20);
 
 /**
  * 現在のリクエストがShopify認証の固定コールバックURLか判定する。
@@ -164,6 +164,7 @@ add_action('template_redirect', function () {
 
 // REST APIエンドポイント登録（ShopifyのWebhook用など）
 add_action('rest_api_init', function () {
+	if (\Itmar\ShopifyClassPackage\Infrastructure\Demo\Commerce::enabled()) return;
 	//shopifyのwebhookを受け取るエンドポイント
 	register_rest_route('itmar-ec-relate/v1', '/shopify-webhook', [
 		'methods' => 'POST',

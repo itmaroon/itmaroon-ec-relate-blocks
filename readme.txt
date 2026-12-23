@@ -3,7 +3,7 @@ Contributors:      itmaroon
 Tags:              shopify, ecommerce, checkout, inventory, cart
 Requires at least: 6.4
 Tested up to:      7.1
-Stable tag:        3.1.0
+Stable tag:        3.1.1
 Requires PHP:      8.2
 License:           GPL-2.0-or-later
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
@@ -36,7 +36,7 @@ Important concept (recommended operation):
 = itmar/product-block =
 Use this block in the Site Editor (template) to enable Shopify connection and product linkage for a selected post type.
 
-Main settings (Block Inspector → “EC setting”):
+Site-wide connection settings (Tools → EC Integration Status):
 * Select Product Post Type
 * Store Site URL (Shopify domain)
 * Shop ID (for Customer Account API)
@@ -44,7 +44,7 @@ Main settings (Block Inspector → “EC setting”):
 * Headless Client ID (Customer Account API client_id)
 * Admin API Token (saved server-side; not stored in post content)
 * Storefront API Token (saved server-side; not stored in post content)
-* Optional display controls (fields selector, display count, cart icon media ID, etc.)
+Display controls (fields selector, display count, cart icon media ID, etc.) remain in the block Inspector. Blocks read site settings and never save connection settings when opened. Existing serialized blocks stay compatible; runtime rendering and customer authentication use the site connection.
 
 = itmar/cart-block =
 Use this block to show the cart UI. It uses Shopify Storefront API Cart endpoints to:
@@ -85,14 +85,14 @@ OR…
 1) Configure connection settings
 * Open the Site Editor.
 * Add `itmar/product-block` to a global template (e.g., Header, or a dedicated template used site-wide).
-* In the block Inspector → “EC setting”, enter:
+* In Tools → EC Integration Status → Site connection settings, enter:
   - Shopify domain (Store Site URL)
   - Channel Name (e.g., “Online Store”)
   - Headless Client ID / Shop ID (if using customer login)
   - Admin API Token and Storefront API Token (saved to WordPress options)
 
 2) Choose the linked post type
-* In `itmar/product-block`, select your product post type (e.g., “product”).
+* In Tools → EC Integration Status, select your product post type (e.g., “goods”).
 
 3) Add the cart
 * Add `itmar/cart-block` to a template/page where you want the cart UI to appear.
@@ -120,13 +120,16 @@ By default, Shopify remains the source of truth. If you need near real-time refl
 You need the Customer Account API (new Customer Accounts) enabled and a Headless Client ID. The login flow uses OAuth 2.0 Authorization Code with PKCE.
 
 == Screenshots ==
-1. Product block settings (EC setting)
+1. Site-wide EC connection settings and block display controls
 2. Product listing / product card output (example)
 3. Cart block UI
 4. Checkout button redirecting to Shopify Checkout
 5. (Optional) Customer login flow (Headless)
 
 == Changelog ==
+= 3.1.1 =
+- Improved: rebuilt with the latest shared packages (itmar-block-packages 3.4.0). No configuration changes are required.
+
 = 3.1.0 =
 - Added support for Shopify apps created in the Dev Dashboard: the Admin API token is issued with the client credentials grant when no fixed token is saved. Client ID and client secret can be entered in the settings.
 - Settings are saved even when a required field is missing (the missing fields are reported), a store domain typed with "https://" is accepted, and an empty token keeps the saved one.
@@ -194,6 +197,9 @@ You need the Customer Account API (new Customer Accounts) enabled and a Headless
 * Customer Accounts (Headless) integration support.
 
 == Upgrade Notice ==
+= 3.1.1 =
+Rebuilt with the latest shared packages. No configuration changes are required.
+
 = 3.1.0 =
 Adds Dev Dashboard app support and fixes product visibility and cart country handling for headless stores. No configuration changes are required.
 
@@ -247,8 +253,8 @@ Data that may be sent to Shopify:
 * Store domain, channel name, and API credentials / access tokens (server-side)
 * Product data required for creating/updating products (title, description, image, sales price, list price, quantity in stock)
 - The title is the title of the post data sent.
-- The description is an excerpt of the post data sent.
-- The image is the featured image, if one is set. Furthermore, if the ACF custom field has a gallery field named "gallery", images in that field will also be added.
+- The description combines the explicitly entered excerpt and the rendered post body, in that order. An empty excerpt does not add an automatically generated summary.
+- Images include the featured image followed by the ACF/SCF image and gallery fields selected in Tools → EC Integration Status. Selection is saved per product post type and also applies to automatic synchronization. Before settings are saved, the legacy "gallery" field is used. Manual outbound synchronization queues all published posts of the configured type.
 - The sales price is the price set in the "prces" group set in the ACF custom field if "sales_price" is set as a member.
 - The list price is the price set in the above group if "list_price" is set.
 - The stock quantity is set as the default quantity if "quantity" is set in the ACF custom field. However, this does not reflect your sales history in Shopify, so do not use it outside of the initial setup.

@@ -5,6 +5,9 @@ namespace Itmar\ShopifyClassPackage\Interface\Admin;
 use Itmar\ShopifyClassPackage\Infrastructure\Queue\CommerceQueue;
 use Itmar\ShopifyClassPackage\Interface\Rest\ProductController;
 use Itmar\ShopifyClassPackage\Support\ShopifyApi;
+use Itmar\ShopifyClassPackage\Support\ProductImageFields;
+use Itmar\ShopifyClassPackage\Support\SiteSettings;
+use Itmar\ShopifyClassPackage\Support\AdminAccessToken;
 use WP_Error;
 
 if (!defined('ABSPATH')) exit;
@@ -20,19 +23,30 @@ final class CommerceSyncPage
     public function register(): void
     {
         add_action('admin_menu', [$this, 'addMenu']);
+        add_action('admin_post_itmar_ec_site_settings',[$this,'handleSiteSettings']);
         add_action('admin_post_itmar_commerce_sync_now', [$this, 'handleSyncNow']);
+        add_action('admin_post_itmar_commerce_upload_products', [$this, 'handleUploadProducts']);
         add_action('admin_post_itmar_commerce_retry_queue', [$this, 'handleRetryQueue']);
+        add_action('admin_post_itmar_commerce_export_log', [$this, 'handleExportLog']);
     }
 
     public function addMenu(): void
     {
         add_management_page(
-            __('EC Integration Status', 'itmaroon-ec-relate-blocks'),
-            __('EC Integration Status', 'itmaroon-ec-relate-blocks'),
+            __('EC Integration Settings', 'itmaroon-ec-relate-blocks'),
+            __('EC Integration Settings', 'itmaroon-ec-relate-blocks'),
             'manage_options',
             self::PAGE_SLUG,
             [$this, 'renderPage']
         );
+    }
+
+    public function handleSiteSettings(): void
+    {
+        $this->assertAdministrator();check_admin_referer('itmar_ec_site_settings');
+        try{SiteSettings::save(wp_unslash($_POST));$this->setNotice('success','サイト共通のEC接続設定を保存しました。');}
+        catch(\Throwable $e){$this->setNotice('error',$e->getMessage());}
+        $this->redirectToPage();
     }
 
     public function handleSyncNow(): void
@@ -49,11 +63,33 @@ final class CommerceSyncPage
         } else {
             $this->setNotice(
                 'success',
-                $restoreDeleted
+                'Shopify → WordPress: ' . ($restoreDeleted
                     ? __('Synchronization was queued, including locally deleted products.', 'itmaroon-ec-relate-blocks')
-                    : __('Synchronization was queued.', 'itmaroon-ec-relate-blocks')
+                    : __('Synchronization was queued.', 'itmaroon-ec-relate-blocks'))
             );
         }
+        $this->redirectToPage();
+    }
+
+    public function handleUploadProducts(): void
+    {
+        $this->assertAdministrator();
+        check_admin_referer('itmar_commerce_upload_products');
+        try{
+            $type=(string)get_option('itmar_product_post','product');$type=$type?:'product';
+            $mode=sanitize_key(wp_unslash($_POST['upload_mode']??''));
+            if(($_POST['product_post_type']??'')!==$type||!in_array($mode,['save_fields','queue_all'],true))throw new \InvalidArgumentException('設定が変更されています。画面を再読み込みしてください。');
+            $keys=wp_unslash($_POST['image_fields']??[]);
+            if(!is_array($keys))throw new \InvalidArgumentException('画像フィールドの選択が正しくありません。');
+            ProductImageFields::save($type,$keys);
+            if($mode==='save_fields')$this->setNotice('success','WordPress → Shopify：画像フィールドの設定を保存しました。');
+            else{
+                $result=(new ProductController())->enqueueAllProductUploads();
+                $message=sprintf('WordPress → Shopify：公開投稿%d件をキューに追加しました。送信できない投稿は%d件です。',$result['queued'],$result['skipped']);
+                if($result['errors'])$message.=' '.implode(' / ',$result['errors']);
+                $this->setNotice($result['skipped']?'error':'success',$message);
+            }
+        }catch(\Throwable $e){$this->setNotice('error',$e->getMessage());}
         $this->redirectToPage();
     }
 
@@ -78,14 +114,13 @@ final class CommerceSyncPage
         }
 
         $queue = CommerceQueue::instance();
-        $counts = $queue->getStatusCounts();
-        $recent = $queue->getRecent(50);
+        $counts = $queue->getDirectionSummaries();
         $notice = get_transient(self::NOTICE_PREFIX . get_current_user_id());
         delete_transient(self::NOTICE_PREFIX . get_current_user_id());
 
         echo '<div class="wrap">';
-        echo '<h1>' . esc_html__('EC Integration Status', 'itmaroon-ec-relate-blocks') . '</h1>';
-        echo '<p>' . esc_html__('This integration is displayed based on the Product Block settings when the block is placed in a template or post content.', 'itmaroon-ec-relate-blocks') . '</p>';
+        echo '<h1>' . esc_html__('EC Integration Settings', 'itmaroon-ec-relate-blocks') . '</h1>';
+        echo '<p>このサイトで使用するShopify接続先・商品投稿タイプ・同期を管理します。商品ブロックはこの設定を参照します。</p>';
 
         if (is_array($notice) && !empty($notice['message'])) {
             $noticeClass = ($notice['type'] ?? '') === 'error' ? 'notice-error' : 'notice-success';
@@ -96,11 +131,23 @@ final class CommerceSyncPage
             );
         }
 
+        $tab = sanitize_key(wp_unslash($_GET['tab'] ?? 'settings'));
+        if (!in_array($tab,['settings','playground'],true)) $tab='settings';
+        echo '<nav class="nav-tab-wrapper" aria-label="EC連携設定">';
+        foreach (['settings'=>'接続・商品同期','playground'=>'Playground'] as $key=>$label) {
+            echo '<a class="nav-tab '.($tab===$key?'nav-tab-active':'').'" href="'.esc_url(admin_url('tools.php?page='.self::PAGE_SLUG.'&tab='.$key)).'">'.esc_html($label).'</a>';
+        }
+        echo '</nav>';
+        if ($tab==='playground') {
+            (new PlaygroundPage())->render();
+            echo '</div>';
+            return;
+        }
+        $this->renderSiteSettings();
         $this->renderOverview($counts);
         $this->renderApiVersions();
-        $this->renderProductTable();
         $this->renderSyncForm();
-        $this->renderQueueTable($recent);
+        $this->renderLogExport();
         echo '</div>';
     }
 
@@ -178,82 +225,48 @@ final class CommerceSyncPage
 
         echo '<h2>' . esc_html__('Queue status', 'itmaroon-ec-relate-blocks') . '</h2>';
         echo '<p>' . esc_html__('A queue is a list of synchronization tasks waiting to run in the background. Product creation, connection verification, and catalog import tasks are registered here, and WP-Cron processes them in order. Temporary failures are retried automatically.', 'itmaroon-ec-relate-blocks') . '</p>';
-        echo '<ul class="subsubsub" style="float:none">';
-        $statuses = ['pending', 'processing', 'retry', 'failed', 'completed', 'cancelled'];
-        foreach ($statuses as $status) {
-            printf(
-                '<li><strong>%1$s:</strong> %2$d&nbsp;&nbsp;</li>',
-                esc_html(ucfirst($status)),
-                (int) ($counts[$status] ?? 0)
-            );
-        }
-        echo '</ul>';
-    }
-
-    private function renderProductTable(): void
-    {
-        $postType = (string) get_option('itmar_product_post', 'product');
-        $posts = get_posts([
-            'post_type'              => $postType,
-            'post_status'            => ['publish', 'future', 'draft', 'pending', 'private', 'trash'],
-            'posts_per_page'         => 100,
-            'orderby'                => 'modified',
-            'order'                  => 'DESC',
-            'no_found_rows'          => true,
-            'update_post_meta_cache' => true,
-            'update_post_term_cache' => false,
-        ]);
-
-        echo '<hr style="margin:24px 0">';
-        echo '<h2>' . esc_html__('Product synchronization status', 'itmaroon-ec-relate-blocks') . '</h2>';
-        echo '<table class="widefat striped">';
-        echo '<caption class="screen-reader-text">' . esc_html__('Synchronization status for up to 100 recently modified products.', 'itmaroon-ec-relate-blocks') . '</caption>';
-        echo '<thead><tr>';
-        foreach ([__('Product', 'itmaroon-ec-relate-blocks'), __('WordPress status', 'itmaroon-ec-relate-blocks'), __('Shopify product ID', 'itmaroon-ec-relate-blocks'), __('Shopify state', 'itmaroon-ec-relate-blocks'), __('Sellable', 'itmaroon-ec-relate-blocks'), __('Sync status', 'itmaroon-ec-relate-blocks'), __('Last checked', 'itmaroon-ec-relate-blocks'), __('Error', 'itmaroon-ec-relate-blocks')] as $heading) {
-            echo '<th scope="col">' . esc_html($heading) . '</th>';
-        }
+        echo '<p>待機中（自動再試行を含む）・処理中は現在の全件、成功・失敗は直近に追加した同期実行分のタスク件数です。商品数ではありません。最終実行日時は処理を開始した日時です。</p>';
+        echo '<table class="widefat striped"><thead><tr>';
+        foreach (['同期方向', '待機中', '処理中', '成功（直近）', '失敗（直近）', '最終実行日時'] as $label) echo '<th scope="col">'.esc_html($label).'</th>';
         echo '</tr></thead><tbody>';
-
-        if ($posts === []) {
-            echo '<tr><td colspan="8">' . esc_html__('No products were found.', 'itmaroon-ec-relate-blocks') . '</td></tr>';
-        }
-
-        foreach ($posts as $post) {
-            $postId = (int) $post->ID;
-            $editLink = get_edit_post_link($postId);
-            $title = get_the_title($postId);
-            $productCell = $editLink
-                ? sprintf('<a href="%1$s">%2$s</a>', esc_url($editLink), esc_html($title !== '' ? $title : __('(no title)', 'itmaroon-ec-relate-blocks')))
-                : esc_html($title);
-            $statusObject = get_post_status_object((string) $post->post_status);
-            $sellableMeta = get_post_meta($postId, '_itmar_shopify_sellable', true);
-            $sellable = $sellableMeta === ''
-                ? __('Unknown', 'itmaroon-ec-relate-blocks')
-                : ((int) $sellableMeta === 1 ? __('Yes', 'itmaroon-ec-relate-blocks') : __('No', 'itmaroon-ec-relate-blocks'));
-            $lastChecked = (string) get_post_meta($postId, '_itmar_shopify_cache_checked_at', true);
-            if ($lastChecked === '') {
-                $lastChecked = (string) get_post_meta($postId, 'itmar_shopify_last_synced_at', true);
-            }
-
-            printf(
-                '<tr><td>%1$s</td><td>%2$s</td><td>%3$s</td><td><code>%4$s</code></td><td>%5$s</td><td><code>%6$s</code></td><td>%7$s</td><td>%8$s</td></tr>',
-                $productCell,
-                esc_html($statusObject ? $statusObject->label : (string) $post->post_status),
-                esc_html((string) get_post_meta($postId, 'shopify_product_id', true)),
-                esc_html((string) get_post_meta($postId, '_itmar_shopify_remote_state', true)),
-                esc_html($sellable),
-                esc_html((string) get_post_meta($postId, 'itmar_shopify_sync_status', true)),
-                esc_html($this->formatMysqlGmt($lastChecked)),
-                esc_html((string) get_post_meta($postId, 'itmar_shopify_sync_error', true))
-            );
+        foreach (['inbound'=>'Shopify → WordPress', 'outbound'=>'WordPress → Shopify'] as $direction=>$label) {
+            $item = $counts[$direction] ?? [];
+            echo '<tr><th scope="row">'.esc_html($label).'</th>';
+            foreach (['pending','processing','completed','failed'] as $status) echo '<td>'.(int)($item[$status]??0).'</td>';
+            $last = $this->formatMysqlGmt((string)($item['last_executed']??''));
+            echo '<td>'.esc_html($last !== '' ? $last : '記録なし').'</td></tr>';
         }
         echo '</tbody></table>';
+        $failed = array_sum(array_column($counts, 'unresolved'));
+        if ($failed) echo '<p role="status">未解決の失敗が'.(int)$failed.'件あります。詳細は同期ログCSVで確認してください。</p>';
+    }
+
+    private function renderSiteSettings(): void
+    {
+        echo '<h2>サイト共通の接続設定</h2>';
+        if(get_option('itmar_ec_site_settings_conflicts',[]))echo '<div class="notice notice-warning inline"><p>旧ブロックに複数の接続識別子があります。ショップID・顧客認証用Client IDを確認して保存してください。</p></div>';
+        echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="itmar_ec_site_settings">';
+        wp_nonce_field('itmar_ec_site_settings');
+        echo '<table class="form-table"><tbody><tr><th><label for="ec-product-type">商品投稿タイプ</label></th><td><select id="ec-product-type" name="product_post_type" required>';
+        $current=(string)get_option('itmar_product_post','product');
+        foreach(get_post_types(['show_ui'=>true],'objects')as$type){if(in_array($type->name,['attachment','revision','wp_block','wp_template','wp_template_part'],true))continue;echo '<option value="'.esc_attr($type->name).'" '.selected($current,$type->name,false).'>'.esc_html($type->labels->singular_name.' ('.$type->name.')').'</option>';}
+        echo '</select></td></tr>';
+        $fields=['shop_domain'=>['Shopifyストアのドメイン','shopify_shop_domain'],'channel_name'=>['販売チャネル名','shopify_channel_name'],'shop_id'=>['ショップID',SiteSettings::SHOP_ID],'customer_client_id'=>['顧客認証用Client ID（旧Headless Client ID）',SiteSettings::CUSTOMER_CLIENT],'client_id'=>['Dev DashboardアプリのClient ID',AdminAccessToken::CLIENT_ID_OPTION]];
+        foreach($fields as$name=>[$label,$option]){echo '<tr><th><label for="ec-'.esc_attr($name).'">'.esc_html($label).'</label></th><td><input class="regular-text" id="ec-'.esc_attr($name).'" name="'.esc_attr($name).'" value="'.esc_attr((string)get_option($option,'')).'" '.($name==='shop_domain'?'required':'').'></td></tr>';}
+        foreach(['client_secret'=>['Client secret',AdminAccessToken::CLIENT_SECRET_OPTION],'admin_token'=>['Admin APIトークン（レガシー方式のみ）','shopify_admin_token'],'storefront_token'=>['Storefront APIトークン','shopify_storefront_token']]as$name=>[$label,$option]){
+            $present=$name==='admin_token'?AdminAccessToken::storedStaticToken()!=='':(string)get_option($option,'')!=='';
+            echo '<tr><th><label for="ec-'.esc_attr($name).'">'.esc_html($label).'</label></th><td><input type="password" class="regular-text" id="ec-'.esc_attr($name).'" name="'.esc_attr($name).'" value="" autocomplete="new-password" placeholder="'.($present?'保存済み（空欄で維持）':'未設定').'"> <label><input type="checkbox" name="clear_'.esc_attr($name).'" value="1">保存済みの値を削除</label></td></tr>';
+        }
+        echo '<tr><th>認証コールバックURL</th><td><code>'.esc_html(home_url('/shopify-auth-callback/')).'</code><p class="description">Shopify側で許可するURLです。このサイトのURLから自動生成します。</p></td></tr></tbody></table>';
+        echo '<p>シークレット・トークンは再表示しません。空欄は現在の値を維持し、置き換えるときだけ新しい値を入力してください。</p>';
+        submit_button('サイト共通設定を保存');echo '</form>';
     }
 
     private function renderSyncForm(): void
     {
         echo '<hr style="margin:24px 0">';
         echo '<h2>' . esc_html__('Manual synchronization', 'itmaroon-ec-relate-blocks') . '</h2>';
+        echo '<h3>'.esc_html__('Shopify → WordPress: import products','itmaroon-ec-relate-blocks').'</h3>';
         echo '<p>' . esc_html__('Automatic catalog synchronization is requested at approximately 15-minute intervals. Manual synchronization adds a catalog scan to the queue immediately without waiting for the next automatic request. The queued task is then processed in the background by WP-Cron.', 'itmaroon-ec-relate-blocks') . '</p>';
         echo '<p>' . esc_html__('The scan imports Shopify products that are not yet connected to this site as draft posts, updates sales information such as prices, inventory, and Shopify product status, and marks connected products that no longer exist on Shopify. Existing WordPress-specific titles, content, images, taxonomies, and publication status are preserved.', 'itmaroon-ec-relate-blocks') . '</p>';
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
@@ -263,63 +276,78 @@ final class CommerceSyncPage
         echo '<label><input type="checkbox" name="restore_deleted" value="1"> ';
         echo esc_html__('Restore Shopify products that were permanently deleted from this WordPress site.', 'itmaroon-ec-relate-blocks');
         echo '</label></fieldset>';
-        submit_button(__('Queue synchronization', 'itmaroon-ec-relate-blocks'), 'primary', 'submit', false);
+        submit_button(__('Queue Shopify → WordPress import', 'itmaroon-ec-relate-blocks'), 'primary', 'submit', false);
+        echo '</form>';
+        echo '<h3>'.esc_html__('WordPress → Shopify: send all published products','itmaroon-ec-relate-blocks').'</h3>';
+        $type=(string)get_option('itmar_product_post','product');
+        $type=$type?:'product';$object=get_post_type_object($type);
+        echo '<p>'.esc_html(sprintf(__('Product post type: %s','itmaroon-ec-relate-blocks'),($object->labels->singular_name??$type).' ('.$type.')')).'</p>';
+        echo '<p>'.esc_html__('All saved, published posts of this type are queued. Drafts and private posts are excluded. Titles, excerpt and body, featured images and the selected image fields are sent after the usual waiting period (normally one minute). Unlinked products are created; existing prices and inventory are preserved.','itmaroon-ec-relate-blocks').'</p>';
+        $fields=ProductImageFields::available($type);$selected=ProductImageFields::selection($type,$fields);
+        echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'">';
+        echo '<input type="hidden" name="action" value="itmar_commerce_upload_products"><input type="hidden" name="product_post_type" value="'.esc_attr($type).'">';
+        wp_nonce_field('itmar_commerce_upload_products');
+        echo '<fieldset><legend>'.esc_html__('Image fields to send','itmaroon-ec-relate-blocks').'</legend>';
+        echo '<p>'.esc_html__('The featured image is always included first. Select additional ACF/SCF image or gallery fields. Duplicate images are sent once. This setting also applies to automatic synchronization.','itmaroon-ec-relate-blocks').'</p>';
+        foreach($fields as$key=>$field){echo '<p><label><input type="checkbox" name="image_fields[]" value="'.esc_attr($key).'" '.checked(in_array($key,$selected,true),true,false).'> '.esc_html($field['label'].' — '.$field['name'].' ('.$field['type'].')').'</label></p>';}
+        if(!$fields)echo '<p>'.esc_html__('No related image or gallery fields were found. Only the featured image will be sent.','itmaroon-ec-relate-blocks').'</p>';
+        echo '</fieldset><p>';
+        echo '<button type="submit" class="button" name="upload_mode" value="save_fields">'.esc_html__('Save image fields','itmaroon-ec-relate-blocks').'</button> ';
+        echo '<button type="submit" class="button button-primary" name="upload_mode" value="queue_all">'.esc_html__('Save and queue all published products → Shopify','itmaroon-ec-relate-blocks').'</button></p>';
         echo '</form>';
     }
 
-    private function renderQueueTable(array $recent): void
+    private function renderLogExport(): void
     {
-        echo '<hr style="margin:24px 0">';
-        echo '<h2>' . esc_html__('Queue processing log', 'itmaroon-ec-relate-blocks') . '</h2>';
-        echo '<p>' . esc_html__('The table shows the 50 most recent synchronization queue items. Completed and cancelled items are automatically deleted after seven days. Pending and retry items remain until processing finishes, and failed items remain available for review and manual retry.', 'itmaroon-ec-relate-blocks') . '</p>';
-        echo '<table class="widefat striped">';
-        echo '<caption class="screen-reader-text">' . esc_html__('The 50 most recent commerce synchronization queue items.', 'itmaroon-ec-relate-blocks') . '</caption>';
-        echo '<thead><tr>';
-        foreach ([__('ID', 'itmaroon-ec-relate-blocks'), __('Status', 'itmaroon-ec-relate-blocks'), __('Action', 'itmaroon-ec-relate-blocks'), __('Post', 'itmaroon-ec-relate-blocks'), __('Shopify product ID', 'itmaroon-ec-relate-blocks'), __('Attempts', 'itmaroon-ec-relate-blocks'), __('Updated', 'itmaroon-ec-relate-blocks'), __('Error / operation', 'itmaroon-ec-relate-blocks')] as $heading) {
-            echo '<th scope="col">' . esc_html($heading) . '</th>';
+        echo '<h2>同期ログ</h2><p>保存されているキューの処理結果をCSVで出力します。完了・取消の履歴は7日後に削除されます。認証情報・顧客情報・API応答全文は出力しません。</p>';
+        echo '<form method="post" action="'.esc_url(admin_url('admin-post.php')).'"><input type="hidden" name="action" value="itmar_commerce_export_log">';
+        wp_nonce_field('itmar_commerce_export_log');
+        submit_button('同期ログをCSVでダウンロード', 'secondary', 'submit', false);
+        echo '</form>';
+    }
+
+    public function handleExportLog(): void
+    {
+        $this->assertAdministrator();
+        check_admin_referer('itmar_commerce_export_log');
+        nocache_headers();
+        header('Content-Type: text/csv; charset=UTF-8');
+        header('Content-Disposition: attachment; filename="ec-sync-log-'.gmdate('Ymd-His').'.csv"');
+        $stream = fopen('php://output', 'wb');
+        $this->writeLogCsv($stream);
+        fclose($stream);
+        exit;
+    }
+
+    /** UTF-8 BOM for Excel. Only allowlisted metadata and classified error summaries. */
+    public function writeLogCsv($stream): void
+    {
+        fwrite($stream, "\xEF\xBB\xBF");
+        fputcsv($stream, ['キューID','同期方向','処理','WordPress投稿ID','Shopify商品ID','状態','試行回数','最終実行日時','更新日時','エラー概要'], ',', '"', '');
+        foreach (CommerceQueue::instance()->logRows() as $item) {
+            $direction = $item['direction'] === 'outbound' ? 'WordPress → Shopify' : 'Shopify → WordPress';
+            $row = [$item['id'], $direction, $item['action'], $item['post_id'], $item['external_product_id'], $item['status'], $item['attempts'], $this->formatMysqlGmt((string)$item['executed_at']), $this->formatMysqlGmt((string)$item['updated_at']), self::errorSummary((string)$item['last_error'])];
+            $row = array_map(static function($value): string {
+                $value = str_replace(["\0", "\r", "\n", "\t"], ' ', (string)$value);
+                return preg_match('/^\s*[=+@-]/u', $value) ? "'".$value : $value;
+            }, $row);
+            fputcsv($stream, $row, ',', '"', '');
         }
-        echo '</tr></thead><tbody>';
+    }
 
-        if ($recent === []) {
-            echo '<tr><td colspan="8">' . esc_html__('No queue activity has been recorded.', 'itmaroon-ec-relate-blocks') . '</td></tr>';
-        }
-
-        foreach ($recent as $item) {
-            $postId = absint($item['post_id'] ?? 0);
-            $postCell = '&mdash;';
-            if ($postId > 0) {
-                $editLink = get_edit_post_link($postId);
-                $postCell = $editLink
-                    ? sprintf('<a href="%1$s">#%2$d</a>', esc_url($editLink), $postId)
-                    : '#' . $postId;
-            }
-
-            $status = sanitize_key((string) ($item['status'] ?? ''));
-            $operation = esc_html((string) ($item['last_error'] ?? ''));
-            if ($status === 'failed') {
-                ob_start();
-                echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin-top:6px">';
-                echo '<input type="hidden" name="action" value="itmar_commerce_retry_queue">';
-                echo '<input type="hidden" name="queue_id" value="' . (int) ($item['id'] ?? 0) . '">';
-                wp_nonce_field('itmar_commerce_retry_queue');
-                submit_button(__('Retry', 'itmaroon-ec-relate-blocks'), 'secondary small', 'submit', false);
-                echo '</form>';
-                $operation .= (string) ob_get_clean();
-            }
-
-            printf(
-                '<tr><td>%1$d</td><td><code>%2$s</code></td><td>%3$s</td><td>%4$s</td><td>%5$s</td><td>%6$d</td><td>%7$s</td><td>%8$s</td></tr>',
-                (int) ($item['id'] ?? 0),
-                esc_html($status),
-                esc_html((string) ($item['action'] ?? '')),
-                $postCell,
-                esc_html((string) ($item['external_product_id'] ?? '')),
-                (int) ($item['attempts'] ?? 0),
-                esc_html($this->formatMysqlGmt((string) ($item['updated_at'] ?? ''))),
-                $operation
-            );
-        }
-        echo '</tbody></table>';
+    private static function errorSummary(string $error): string
+    {
+        if ($error === '') return '';
+        // Raw exceptions can contain request data; never place them in a download.
+        foreach ([
+            '/unauthor|forbidden|access denied|token|credential|scope|permission|認証|権限/i'=>'認証・アクセス権限を確認してください。',
+            '/rate.?limit|throttl|429/i'=>'APIの利用制限に達しました。',
+            '/timeout|timed out|connect|network/i'=>'通信に失敗しました。',
+            '/image|media|upload|画像/i'=>'画像の取り込み・送信に失敗しました。',
+            '/not found|404|deleted/i'=>'対象が見つからないか、削除されています。',
+            '/cancel|supersed/i'=>'処理は取り消し・置き換えされました。',
+        ] as $pattern=>$summary) if (preg_match($pattern,$error)) return $summary;
+        return '同期処理に失敗しました。接続設定と対象商品の設定を確認してください。';
     }
 
     private function formatTimestamp(int $timestamp): string

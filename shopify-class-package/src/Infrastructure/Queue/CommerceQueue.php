@@ -13,7 +13,7 @@ if (! defined('ABSPATH')) exit;
  */
 final class CommerceQueue
 {
-    private const DB_VERSION = '1.0.0';
+    private const DB_VERSION = '1.1.0';
     private const DB_VERSION_OPTION = 'itmar_commerce_queue_db_version';
     private const CRON_HOOK = 'itmar_commerce_process_queue';
     private const CRON_SCHEDULE = 'itmar_every_minute';
@@ -27,6 +27,21 @@ final class CommerceQueue
     private array $handlers = [];
 
     private bool $hooksRegistered = false;
+    private ?string $currentRun = null;
+    private array $manualRuns = [];
+
+    /** Begin a manual bulk run; background child jobs inherit their parent's run. */
+    public function beginRun(string $direction): string
+    {
+        $run = wp_generate_uuid4();
+        $this->manualRuns[$direction] = $run;
+        return $run;
+    }
+
+    public function endRun(string $direction): void
+    {
+        unset($this->manualRuns[$direction]);
+    }
 
     private function __construct()
     {
@@ -80,6 +95,8 @@ final class CommerceQueue
             external_product_id varchar(191) NOT NULL DEFAULT '',
             dedupe_key char(64) NOT NULL,
             payload longtext NULL,
+            sync_run varchar(36) NOT NULL DEFAULT '',
+            executed_at datetime DEFAULT NULL,
             status varchar(20) NOT NULL DEFAULT 'pending',
             attempts smallint(5) unsigned NOT NULL DEFAULT 0,
             available_at datetime NOT NULL,
@@ -157,6 +174,8 @@ final class CommerceQueue
         $postId = isset($item['post_id']) ? absint($item['post_id']) : 0;
         $externalProductId = sanitize_text_field((string) ($item['external_product_id'] ?? ''));
         $payload = isset($item['payload']) && is_array($item['payload']) ? $item['payload'] : [];
+        $summaryDirection = $direction === 'reconcile' ? 'inbound' : $direction;
+        $run = $this->currentRun ?? ($this->manualRuns[$summaryDirection] ?? wp_generate_uuid4());
         $delay = max(0, (int) ($item['delay'] ?? 0));
 
         if ($provider === '' || $action === '') {
@@ -189,8 +208,8 @@ final class CommerceQueue
             "INSERT INTO {$table}
                 (provider, direction, action, object_type, post_id, external_product_id,
                  dedupe_key, payload, status, attempts, available_at, locked_at,
-                 last_error, created_at, updated_at)
-             VALUES (%s, %s, %s, %s, NULLIF(%d, 0), %s, %s, %s, 'pending', 0, %s, NULL, NULL, %s, %s)
+                 last_error, created_at, updated_at, sync_run)
+             VALUES (%s, %s, %s, %s, NULLIF(%d, 0), %s, %s, %s, 'pending', 0, %s, NULL, NULL, %s, %s, %s)
              ON DUPLICATE KEY UPDATE
                 id = LAST_INSERT_ID(id),
                 payload = VALUES(payload),
@@ -201,6 +220,8 @@ final class CommerceQueue
                 available_at = VALUES(available_at),
                 locked_at = NULL,
                 last_error = NULL,
+                sync_run = VALUES(sync_run),
+                executed_at = NULL,
                 updated_at = VALUES(updated_at)",
             $provider,
             $direction,
@@ -212,14 +233,20 @@ final class CommerceQueue
             $payloadJson,
             $availableAt,
             $now,
-            $now
+            $now,
+            $run
         );
         $result = $wpdb->query($sql);
         if ($result === false) {
             return new WP_Error('itmar_queue_insert_failed', $wpdb->last_error ?: 'Commerce queue item could not be saved.');
         }
 
-        return (int) $wpdb->insert_id;
+        $queueId = (int) $wpdb->insert_id;
+        if ($this->currentRun === null) {
+            update_option('itmar_commerce_latest_run_' . $summaryDirection, $run, false);
+        }
+
+        return $queueId;
     }
 
     /**
@@ -320,6 +347,47 @@ final class CommerceQueue
             $counts[(string) $row['status']] = (int) $row['total'];
         }
         return $counts;
+    }
+
+    /** Active counts cover all runs; results cover only the latest requested run. */
+    public function getDirectionSummaries(): array
+    {
+        global $wpdb;
+        $table = self::tableName();
+        $result = [];
+        foreach (['inbound', 'outbound'] as $direction) {
+            $directions = $direction === 'inbound' ? "('inbound','reconcile')" : "('outbound')";
+            $run = (string) get_option('itmar_commerce_latest_run_' . $direction, '');
+            $row = $wpdb->get_row($wpdb->prepare(
+                "SELECT COALESCE(SUM(status IN ('pending','retry')),0) AS pending,
+                    COALESCE(SUM(status = 'processing'),0) AS processing,
+                    COALESCE(SUM(status = 'completed' AND sync_run = %s AND sync_run <> ''),0) AS completed,
+                    COALESCE(SUM(status = 'failed' AND sync_run = %s AND sync_run <> ''),0) AS failed,
+                    COALESCE(SUM(status = 'failed'),0) AS unresolved,
+                    MAX(executed_at) AS last_executed
+                 FROM {$table} WHERE provider = 'shopify' AND direction IN {$directions}", $run, $run
+            ), ARRAY_A);
+            $row = $row ?: [];
+            $row['last_executed'] = max((string) ($row['last_executed'] ?? ''), (string) get_option('itmar_commerce_last_executed_' . $direction, ''));
+            $result[$direction] = $row;
+        }
+        return $result;
+    }
+
+    /** Stream only diagnostic columns, never payloads or credentials. */
+    public function logRows(): \Generator
+    {
+        global $wpdb;
+        $table = self::tableName();
+        $maximum = (int) $wpdb->get_var("SELECT MAX(id) FROM {$table} WHERE provider = 'shopify'");
+        $last = 0;
+        do {
+            $rows = $wpdb->get_results($wpdb->prepare(
+                "SELECT id, direction, action, post_id, external_product_id, status, attempts, executed_at, updated_at, last_error
+                 FROM {$table} WHERE provider = 'shopify' AND id > %d AND id <= %d ORDER BY id LIMIT 500", $last, $maximum
+            ), ARRAY_A);
+            foreach ((array) $rows as $row) { $last = (int) $row['id']; yield $row; }
+        } while (count((array) $rows) === 500);
     }
 
     public function countWaiting(string $provider, string $action): int
@@ -435,8 +503,9 @@ final class CommerceQueue
         $now = gmdate('Y-m-d H:i:s');
         $claimed = $wpdb->query($wpdb->prepare(
             "UPDATE {$table}
-             SET status = 'processing', attempts = attempts + 1, locked_at = %s, updated_at = %s
+             SET status = 'processing', attempts = attempts + 1, locked_at = %s, updated_at = %s, executed_at = %s
              WHERE id = %d AND status IN ('pending', 'retry') AND available_at <= %s",
+            $now,
             $now,
             $now,
             $id,
@@ -446,6 +515,10 @@ final class CommerceQueue
 
         $item = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE id = %d", $id), ARRAY_A);
         if (!is_array($item)) return;
+        $summaryDirection = $item['direction'] === 'reconcile' ? 'inbound' : $item['direction'];
+        update_option('itmar_commerce_last_executed_' . $summaryDirection, $now, false);
+        $previousRun = $this->currentRun;
+        $this->currentRun = (string) ($item['sync_run'] ?: wp_generate_uuid4());
 
         try {
             $handler = $this->handlers[(string) $item['provider']] ?? null;
@@ -484,6 +557,8 @@ final class CommerceQueue
             }
         } catch (\Throwable $e) {
             $this->recordFailure($item, $e, $now);
+        } finally {
+            $this->currentRun = $previousRun;
         }
     }
 

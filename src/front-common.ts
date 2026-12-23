@@ -1,5 +1,6 @@
 import { displayFormated } from "itmar-block-packages";
 import type { JQueryCollection } from "./types";
+import { formatShopifyMoney } from "./money";
 
 const $ = window.jQuery;
 
@@ -24,14 +25,15 @@ export function textEmbed(
 	}
 
 	const displayText =
-		embedText != null
+		formatShopifyMoney(embedText) ??
+		(embedText != null
 			? displayFormated(
 					embedText,
-					embedDom.data("user_format"),
-					embedDom.data("free_format"),
-					embedDom.data("decimal"),
+					embedDom.data("user_format") as string | undefined,
+					embedDom.data("free_format") as string,
+					embedDom.data("decimal") as number,
 			  )
-			: null;
+			: null);
 
 	embedDom.find("h1,h2,h3,h4,h5,h6").each(function (this: HTMLElement) {
 		//const $div = $(this).find("div");

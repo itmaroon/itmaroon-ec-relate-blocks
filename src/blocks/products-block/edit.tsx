@@ -20,7 +20,6 @@ import { useState, useEffect, useMemo, useRef } from "@wordpress/element";
 import { useSelect, useDispatch } from "@wordpress/data";
 
 import {
-	ArchiveSelectControl,
 	serializeBlockTree,
 	createBlockTree,
 	useRebuildChangeField,
@@ -34,46 +33,6 @@ import type {
 	SerializedBlock,
 } from "./types";
 
-interface SettingsPayload {
-	productPost: string;
-	shop_domain: string;
-	channel_name: string;
-	api_secret: string;
-	client_id: string;
-	admin_token: string;
-	storefront_token: string;
-	stripe_key: string;
-}
-
-/** Admin API への接続方式（サーバーが判定して返す） */
-interface ConnectionInfo {
-	mode?: "static" | "client_credentials" | "none";
-	ok?: boolean;
-	error?: string;
-}
-
-interface StoredSettingsResponse {
-	success: boolean;
-	settings?: {
-		productPost?: string;
-		api_secret?: string;
-		client_id?: string;
-		admin_token?: string;
-		storefront_token?: string;
-		auth_mode?: ConnectionInfo["mode"];
-		token_error?: string;
-	};
-}
-
-interface SettingsSaveResponse {
-	success?: boolean;
-	status?: string;
-	connection?: ConnectionInfo;
-	missing?: string[];
-}
-
-type SecretMaskKey = "api_secret" | "admin_token" | "storefront_token";
-
 export default function Edit({
 	attributes,
 	setAttributes,
@@ -81,23 +40,24 @@ export default function Edit({
 }: BlockEditProps) {
 	const {
 		pickupId,
-		productPost,
-		storeUrl,
-		shopId,
-		channelName,
 		categoryArray,
-		headlessId,
-		apiSecretMask,
-		adminTokenMask,
-		storefrontTokenMask,
-		callbackUrl,
-		stripeKey,
 		selectedFields,
 		numberOfItems,
 		blocksAttributesArray,
 	} = attributes;
 
-	// dispatch関数を取得
+	    const [siteConfig, setSiteConfig] = useState({
+        productPost: "",
+        shop_domain: "", configured: false, settings_url: "", mode: "live",
+    });
+    useEffect(() => {
+        let alive = true;
+        void apiFetch<typeof siteConfig>({path: "/itmar-ec-relate/v1/site-config"})
+            .then(config => { if (alive) setSiteConfig(config); })
+            .catch(() => { if (alive) setSiteConfig(value => ({...value, configured: false})); });
+        return () => { alive = false; };
+    }, []);
+// dispatch関数を取得
 	const { replaceInnerBlocks } = useDispatch("core/block-editor");
 
 	//スタイルの説明
@@ -142,37 +102,21 @@ export default function Edit({
 		[clientId],
 	);
 
-	//トークンをサーバに格納
-	async function saveTokens(keyObj: SettingsPayload): Promise<void> {
-		try {
-			const response = await apiFetch<SettingsSaveResponse>({
-				path: "/itmar-ec-relate/v1/settings/save",
-				method: "POST",
-				data: keyObj,
-			});
-
-			if (response.success && response.status === "ok") {
-				if (response.connection) setConnection(response.connection);
-				setMissingFields(response.missing ?? []);
-				setSaveFailed(false);
-			} else {
-				setSaveFailed(true);
-				console.error("保存失敗", response);
-			}
-		} catch (error) {
-			setSaveFailed(true);
-			console.error("保存失敗", error);
-		}
-	}
-
 	//表示フィールド変更によるインナーブロックの再構成
 	const sectionCount = 4;
 	const emptyTaxonomies = useMemo(() => [], []);
 	const domType = parentBlock?.name === "itmar/slide-mv" ? "div" : "form";
 	const insert_id =
 		parentBlock?.name === "itmar/slide-mv" ? parentId : clientId;
+	// Prefer the edited block tree over a possibly stale reconstruction cache.
+	const rebuildSnapshot = useMemo(
+		() => innerBlocks.length > 0
+			? innerBlocks.map(serializeBlockTree)
+			: blocksAttributesArray,
+		[innerBlocks, blocksAttributesArray],
+	);
 	useRebuildChangeField(
-		blocksAttributesArray,
+		rebuildSnapshot,
 		selectedFields,
 		"product",
 		emptyTaxonomies,
@@ -198,30 +142,6 @@ export default function Edit({
 		setAttributes({ blocksAttributesArray: serialized });
 	}, [innerBlocks, setAttributes]);
 
-	//編集中の値を確保するための状態変数
-	const [url_editing, setUrlValue] = useState<string>(storeUrl ?? "");
-	const [store_editing, setStoreValue] = useState<string>("");
-	const [shopId_editing, setShopId] = useState<string>(shopId ?? "");
-	const [channel_editing, setChannel] = useState<string>(channelName ?? "");
-	const [headless_editing, setHeadlessValue] = useState<string>(headlessId ?? "");
-	const [api_editing, setApiValue] = useState<string>("");
-	//Dev Dashboard のアプリのクライアント ID（秘密ではないのでそのまま表示する）
-	const [client_editing, setClientEditing] = useState<string>("");
-	const [clientIdValue, setClientIdValue] = useState<string>("");
-	const [connection, setConnection] = useState<ConnectionInfo>({});
-	//保存時に未入力だった必須項目と、保存そのものの失敗
-	const [missingFields, setMissingFields] = useState<string[]>([]);
-	const [saveFailed, setSaveFailed] = useState(false);
-	const [admin_editing, setAdminValue] = useState<string>("");
-	const [settingsLoaded, setSettingsLoaded] = useState(false);
-	const storedMasksRef = useRef<Record<SecretMaskKey, string>>({
-		api_secret: "",
-		admin_token: "",
-		storefront_token: "",
-	});
-	//const [callback_editing, setCallbackValue] = useState(callbackUrl);
-	//const [stripe_key_editing, setStripeKeyValue] = useState(stripeKey);
-
 	//Noticeのインデックス保持
 	const [noticeClickedIndex, setNoticeClickedIndex] = useState<number | null>(
 		null,
@@ -230,83 +150,6 @@ export default function Edit({
 	const [isPastWait, setIsPastWait] = useState(false);
 	//ペースト対象のチェック配列
 	const [isCopyChecked, setIsCopyChecked] = useState<boolean[]>([]);
-	//wp_optionに保存するための変数
-	const [apiSecret, setApiSecret] = useState("");
-	const [adminToken, setAdminToken] = useState("");
-	const [storefrontToken, setStorefrontToken] = useState("");
-
-	// 機密項目の表示はブロック属性ではなく、データベースの保存状態を正とする。
-	useEffect(() => {
-		let alive = true;
-
-		void apiFetch<StoredSettingsResponse>({
-			path: "/itmar-ec-relate/v1/settings",
-		})
-			.then((response) => {
-				if (!alive) return;
-
-				const settings = response.settings ?? {};
-				const masks = {
-					api_secret: settings.api_secret ?? "",
-					admin_token: settings.admin_token ?? "",
-					storefront_token: settings.storefront_token ?? "",
-				};
-
-				storedMasksRef.current = masks;
-				setClientEditing(settings.client_id ?? "");
-				setClientIdValue(settings.client_id ?? "");
-				setConnection({
-					mode: settings.auth_mode,
-					ok: settings.token_error ? false : undefined,
-					error: settings.token_error || undefined,
-				});
-				setApiValue(masks.api_secret);
-				setAdminValue(masks.admin_token);
-				setStoreValue(masks.storefront_token);
-				if (
-					typeof settings.productPost === "string" &&
-					settings.productPost !== "" &&
-					settings.productPost !== productPost
-				) {
-					setAttributes({ productPost: settings.productPost });
-				}
-				setSettingsLoaded(true);
-
-				// 旧版で投稿に保存されたマスク属性は、次回保存時に除去する。
-				if (
-					apiSecretMask !== undefined ||
-					adminTokenMask !== undefined ||
-					storefrontTokenMask !== undefined
-				) {
-					setAttributes({
-						apiSecretMask: undefined,
-						adminTokenMask: undefined,
-						storefrontTokenMask: undefined,
-					});
-				}
-			})
-			.catch((error) => {
-				if (alive) console.error("設定の取得に失敗しました", error);
-			});
-
-		return () => {
-			alive = false;
-		};
-	}, []);
-
-	const commitSecret = (
-		value: string,
-		key: SecretMaskKey,
-		setSecret: (value: string) => void,
-		setEditingValue: (value: string) => void,
-	): void => {
-		const incoming = value.trim();
-		if (incoming === "" || incoming === storedMasksRef.current[key]) return;
-
-		setSecret(incoming);
-		storedMasksRef.current[key] = "********";
-		setEditingValue("********");
-	};
 	//CheckBoxのイベントハンドラ
 	const handleCheckboxChange = (
 		index: number,
@@ -316,34 +159,6 @@ export default function Edit({
 		updatedIsChecked[index] = newCheckedValue;
 		setIsCopyChecked(updatedIsChecked);
 	};
-
-	//トークン、キー、商品情報ポストタイプの変更があればサーバーに格納
-	useEffect(() => {
-		// 保存済み設定を取得する前に、ブロックの初期値で option を上書きしない。
-		if (!settingsLoaded) return;
-
-		const keyObj: SettingsPayload = {
-			productPost: productPost,
-			shop_domain: storeUrl ?? "",
-			channel_name: channelName ?? "",
-			api_secret: apiSecret,
-			client_id: clientIdValue,
-			admin_token: adminToken,
-			storefront_token: storefrontToken,
-			stripe_key: stripeKey ?? "",
-		};
-		void saveTokens(keyObj);
-	}, [
-		storeUrl,
-		channelName,
-		apiSecret,
-		clientIdValue,
-		adminToken,
-		storefrontToken,
-		stripeKey,
-		productPost,
-		settingsLoaded,
-	]);
 
 	//商品カテゴリの取得
 	useEffect(() => {
@@ -373,199 +188,13 @@ export default function Edit({
 	return (
 		<>
 			<InspectorControls>
-				<PanelBody title={__("EC setting", "itmaroon-ec-relate-blocks")}>
-					<TextControl
-						label={__("Pickup ID", "itmaroon-ec-relate-blocks")}
-						value={pickupId}
-						onChange={(value) => setAttributes({ pickupId: value })}
-					/>
-					<ArchiveSelectControl
-						selectedSlug={productPost}
-						label={__("Select Product Post Type", "itmaroon-ec-relate-blocks")}
-						homeUrl={itmar_option.home_url}
-						onChange={(postInfo) => {
-							if (postInfo) {
-								setAttributes({
-									productPost: postInfo.slug,
-								});
-							}
-						}}
-					/>
-
-					<TextControl
-						label={__("Store Site URL", "itmaroon-ec-relate-blocks")}
-						value={url_editing}
-						onChange={(newVal) => setUrlValue(newVal)} // 一時的な編集値として保存する
-						onBlur={() => {
-							setAttributes({ storeUrl: url_editing });
-						}}
-					/>
-					<TextControl
-						label={__("Shop ID", "itmaroon-ec-relate-blocks")}
-						value={shopId_editing}
-						onChange={(newVal) => setShopId(newVal)} // 一時的な編集値として保存する
-						onBlur={() => {
-							setAttributes({ shopId: shopId_editing });
-						}}
-					/>
-					<TextControl
-						label={__("Channel Name", "itmaroon-ec-relate-blocks")}
-						value={channel_editing}
-						onChange={(newVal) => setChannel(newVal)} // 一時的な編集値として保存する
-						onBlur={() => {
-							setAttributes({ channelName: channel_editing });
-						}}
-					/>
-					<TextControl
-						label={__("Headless Client ID", "itmaroon-ec-relate-blocks")}
-						value={headless_editing}
-						onChange={(newVal) => setHeadlessValue(newVal)} // 一時的な編集値として保存する
-						onBlur={() => {
-							setAttributes({ headlessId: headless_editing });
-						}}
-					/>
-					<TextControl
-						label={__("Client ID", "itmaroon-ec-relate-blocks")}
-						help={__(
-							"For apps created in the Shopify Dev Dashboard. The Admin API token is issued automatically from the Client ID and Client secret.",
-							"itmaroon-ec-relate-blocks",
-						)}
-						value={client_editing}
-						disabled={!settingsLoaded}
-						onChange={(newVal) => setClientEditing(newVal)} // 一時的な編集値として保存する
-						onBlur={() => {
-							setClientIdValue(client_editing.trim());
-						}}
-					/>
-					<TextControl
-						label={__("Client secret (API Secret)", "itmaroon-ec-relate-blocks")}
-						value={api_editing}
-						disabled={!settingsLoaded}
-						onChange={(newVal) => setApiValue(newVal)} // 一時的な編集値として保存する
-						onBlur={() => {
-							commitSecret(
-								api_editing,
-								"api_secret",
-								setApiSecret,
-								setApiValue,
-							);
-						}}
-					/>
-					<TextControl
-						label={__("Admin API Token", "itmaroon-ec-relate-blocks")}
-						help={__(
-							"Only for legacy custom apps created in the Shopify admin before 2026. Leave empty when using the Client ID and Client secret.",
-							"itmaroon-ec-relate-blocks",
-						)}
-						value={admin_editing}
-						disabled={!settingsLoaded}
-						onChange={(newVal) => setAdminValue(newVal)} // 一時的な編集値として保存する
-						onBlur={() => {
-							commitSecret(
-								admin_editing,
-								"admin_token",
-								setAdminToken,
-								setAdminValue,
-							);
-						}}
-					/>
-					<TextControl
-						label={__("Storefront API Token", "itmaroon-ec-relate-blocks")}
-						value={store_editing}
-						disabled={!settingsLoaded}
-						onChange={(newVal) => setStoreValue(newVal)} // 一時的な編集値として保存する
-						onBlur={() => {
-							commitSecret(
-								store_editing,
-								"storefront_token",
-								setStorefrontToken,
-								setStoreValue,
-							);
-						}}
-					/>
-					{saveFailed && (
-						<Notice status="error" isDismissible={false}>
-							{__(
-								"The settings could not be saved.",
-								"itmaroon-ec-relate-blocks",
-							)}
-						</Notice>
-					)}
-					{missingFields.length > 0 && (
-						<Notice status="warning" isDismissible={false}>
-							{__(
-								"Please fill in the following items:",
-								"itmaroon-ec-relate-blocks",
-							)}{" "}
-							{missingFields
-								.map((field) =>
-									({
-										shop_domain: __("Store Site URL", "itmaroon-ec-relate-blocks"),
-										channel_name: __("Channel Name", "itmaroon-ec-relate-blocks"),
-										storefront_token: __("Storefront API Token", "itmaroon-ec-relate-blocks"),
-										admin_token: __("Client ID", "itmaroon-ec-relate-blocks"),
-									})[field] ?? field,
-								)
-								.join(" / ")}
-						</Notice>
-					)}
-					{connection.mode === "client_credentials" && connection.ok === true && (
-						<Notice status="success" isDismissible={false}>
-							{__(
-								"Connected to the Admin API with the Client ID and Client secret.",
-								"itmaroon-ec-relate-blocks",
-							)}
-						</Notice>
-					)}
-					{connection.mode === "client_credentials" && connection.ok === false && (
-						<Notice status="error" isDismissible={false}>
-							{__(
-								"Could not issue an Admin API token. Check the Client ID, Client secret and that the app is installed on the store.",
-								"itmaroon-ec-relate-blocks",
-							)}
-							{connection.error ? ` (${connection.error})` : ""}
-						</Notice>
-					)}
-
-					{/* <PanelBody
-						title={__("WebHook Setting", "itmaroon-ec-relate-blocks")}
-						initialOpen={true}
-					>
-						<TextControl
-							label={__("WebHook Callback Url", "itmaroon-ec-relate-blocks")}
-							value={callback_editing}
-							onChange={(newVal) => setCallbackValue(newVal)} // 一時的な編集値として保存する
-							onBlur={() => {
-								if (!isValidUrlWithUrlApi(callback_editing)) {
-									dispatch("core/notices").createNotice(
-										"error",
-										__(
-											"The input string is not in URL format.",
-											"itmaroon-ec-relate-blocks",
-										),
-										{ type: "snackbar", isDismissible: true },
-									);
-									// バリデーションエラーがある場合、表示を元の値に戻す
-									setCallbackValue(callbackUrl);
-								} else {
-									//URLの形式を確認してリンク先をセット
-									setAttributes({ callbackUrl: callback_editing });
-								}
-							}}
-						/>
-						<WebhookSettingsPanel callbackUrl={callbackUrl} />
-					</PanelBody> */}
-
-					{/* <TextControl
-						label={__("Stripe API Key", "itmaroon-ec-relate-blocks")}
-						value={stripe_key_editing}
-						onChange={(newVal) => setStripeKeyValue(newVal)} // 一時的な編集値として保存する
-						onBlur={() => {
-							setAttributes({ stripeKey: stripe_key_editing });
-						}}
-					/> */}
-
-					<ShopifyFieldSelector
+				<PanelBody title={__("Product settings", "itmaroon-ec-relate-blocks")}>
+                    <TextControl label={__("Pickup ID", "itmaroon-ec-relate-blocks")} value={pickupId} onChange={(value) => setAttributes({pickupId: value})} />
+                    <Notice status={siteConfig.configured ? "info" : "warning"} isDismissible={false}>
+                        <p>{siteConfig.mode === "demo" ? "Playgroundの体験用サイト設定を使用しています。" : `サイトのEC設定を使用します。接続先：${siteConfig.shop_domain || "未設定"} ／ 商品投稿タイプ：${siteConfig.productPost}`}</p>
+                        {siteConfig.settings_url && <a href={siteConfig.settings_url} target="_blank" rel="noreferrer">ツール → EC連携設定で設定する</a>}
+                    </Notice>
+                    <ShopifyFieldSelector
 						fieldType="product"
 						selectedFields={selectedFields}
 						setSelectedFields={(fields: ProductField[]) =>

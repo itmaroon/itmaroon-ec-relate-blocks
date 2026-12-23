@@ -2,15 +2,9 @@ import { __ } from "@wordpress/i18n";
 import { sendRegistrationRequest } from "itmar-block-packages/front";
 import { textEmbed, getCookie } from "../../front-common";
 import { replaceContent } from "../../replaceContent";
-import {
-	cartLinesRequest,
-	normalizeCartContents,
-} from "../../cartAction";
-import type {
-	CartActionResponse,
-	CartContext,
-	EstimatedCost,
-} from "./types";
+import { cartMoneyValues } from "../../money";
+import { cartLinesRequest, normalizeCartContents } from "../../cartAction";
+import type { CartActionResponse, CartContext, EstimatedCost } from "./types";
 import type { ProductData } from "../../types";
 
 const $ = window.jQuery;
@@ -60,15 +54,12 @@ const VERIFIED_PARAM = "itmar_shopify_verified";
  *
  * 以前はログアウトして入り直すよう促していた。認証を始める `oauth-start` は
  * ログイン済みでも通るので、ログアウトさせる必要はない。
- * shop_id と client_id は商品ブロックが持っている（無いページでは開始できない）。
+ * shop_id と client_id はサーバー側のサイト共通設定から決定する。
  */
 async function startShopifyVerification(): Promise<boolean> {
-	const $product = $(".wp-block-itmar-product-block").first();
-	const shopId = String($product.data("shop_id") ?? "");
-	const clientId = String($product.data("headless_id") ?? "");
 	const nonce = window.itmar_option?.nonce ?? "";
 	const homeUrl = window.itmar_option?.home_url ?? window.location.origin;
-	if (!shopId || !clientId || !nonce) return false;
+	if (!nonce) return false;
 
 	const confirmed = window.confirm(
 		__(
@@ -84,7 +75,10 @@ async function startShopifyVerification(): Promise<boolean> {
 
 	try {
 		const response = await fetch(
-			`${homeUrl.replace(/\/$/, "")}/wp-json/itmar-ec-relate/v1/customer/oauth-start`,
+			`${homeUrl.replace(
+				/\/$/,
+				"",
+			)}/wp-json/itmar-ec-relate/v1/customer/oauth-start`,
 			{
 				method: "POST",
 				credentials: "same-origin",
@@ -93,8 +87,6 @@ async function startShopifyVerification(): Promise<boolean> {
 					"X-WP-Nonce": nonce,
 				},
 				body: JSON.stringify({
-					shop_id: shopId,
-					client_id: clientId,
 					return_url: returnUrl.toString(),
 				}),
 			},
@@ -110,7 +102,10 @@ async function startShopifyVerification(): Promise<boolean> {
 		window.location.href = result.authorization_url;
 		return true;
 	} catch (error) {
-		console.error("[itmar cart] Shopify verification could not be started.", error);
+		console.error(
+			"[itmar cart] Shopify verification could not be started.",
+			error,
+		);
 		return false;
 	}
 }
@@ -135,7 +130,9 @@ function getStatusRegion($scope: any): any {
 			whiteSpace: "nowrap",
 			border: 0,
 		});
-		$scope.prepend($region);
+		// Design Group grids assign cells by child index. Keep the design blocks
+		// in their original positions; this absolutely positioned region stays last.
+		$scope.append($region);
 	}
 	return $region;
 }
@@ -230,15 +227,16 @@ function updateCartUi({
 	const $total = $modal.find('div[data-unique_id="totalAmount"]');
 	const hasItems = Boolean(cartContents && cartContents.length > 0);
 
-	textEmbed(
-		hasItems ? (estimatedCost?.subtotalAmount?.amount ?? 0) : 0,
-		$subTotal,
+	const amounts = cartMoneyValues(
+		estimatedCost,
+		hasItems,
+		$modal.data("itmar-cart-currency"),
 	);
-	textEmbed(
-		hasItems ? (estimatedCost?.totalTaxAmount?.amount ?? 0) : 0,
-		$taxTotal,
-	);
-	textEmbed(hasItems ? (estimatedCost?.totalAmount?.amount ?? 0) : 0, $total);
+	if (amounts.currencyCode)
+		$modal.data("itmar-cart-currency", amounts.currencyCode);
+	textEmbed(amounts.subtotal, $subTotal);
+	textEmbed(amounts.tax, $taxTotal);
+	textEmbed(amounts.total, $total);
 
 	// cartId が無いならここまで
 	if (!rawCartId) return;
@@ -249,10 +247,7 @@ function updateCartUi({
 	replaceContent(cartContents, $cart_block);
 
 	// checkout URLはクリック直前に取得する。古いURLをDOMへ保持しない。
-	$modal
-		.find('button[data-key="go_checkout"]')
-		.attr("data-selected_page", "");
-
+	$modal.find('button[data-key="go_checkout"]').attr("data-selected_page", "");
 }
 
 /**
@@ -298,7 +293,6 @@ async function refreshCart({
 			checkoutUrl: res.checkoutUrl,
 			cartContents: mergedItems,
 		});
-
 	} else {
 		console.warn("[itmar cart] no cart info");
 	}
@@ -453,6 +447,7 @@ async function handleCartAction(
 					checkoutUrl: res.checkoutUrl,
 					cartContents: mergedItems,
 				});
+				announce($statusScope, "カートを更新しました。");
 			} else {
 				announce(
 					$statusScope,
@@ -476,7 +471,11 @@ async function handleCartAction(
 			);
 			return;
 		}
-		announce($statusScope, "サーバー通信エラーが発生しました。時間をおいて再度お試しください。", true);
+		announce(
+			$statusScope,
+			"サーバー通信エラーが発生しました。時間をおいて再度お試しください。",
+			true,
+		);
 		console.error("サーバー通信エラー:", err);
 	} finally {
 		// ✅finallyでアニメーションを終了させる方が安全
@@ -496,17 +495,13 @@ async function validateCustomerIfPossible(): Promise<CustomerValidationResponse 
 
 	const postData = {
 		action: "itmar_validate_customer",
-		shop_id: String($(".wp-block-itmar-product-block").data("shop_id") || ""),
-		client_id: String(
-			$(".wp-block-itmar-product-block").data("headless_id") || "",
-		),
 		_wpnonce: window.itmar_option?.nonce,
 	};
 
 	const res = (await sendRegistrationRequest(
 		targetUrl,
 		postData,
-		"ajax",
+		"admin",
 	)) as CustomerValidationResponse;
 
 	return res || null;
@@ -554,7 +549,7 @@ async function initCartContext(
 				}
 			}
 		} catch (e) {
-		// 検証に失敗しても商品閲覧は継続し、購入時に画面内で再認証を案内する。
+			// 検証に失敗しても商品閲覧は継続し、購入時に画面内で再認証を案内する。
 			console.warn("[cart] validate-customer failed:", e);
 		}
 	}
@@ -610,7 +605,9 @@ async function initCartContext(
 			window.history.replaceState(
 				{},
 				"",
-				window.location.pathname + (query ? `?${query}` : "") + window.location.hash,
+				window.location.pathname +
+					(query ? `?${query}` : "") +
+					window.location.hash,
 			);
 			const first = cartBlocks[0];
 			if (first) {
@@ -626,56 +623,67 @@ async function initCartContext(
 	})();
 
 	// ✅ 完全分離のキモ：product-block の submit も cart-block が拾う
-	$(document).on("submit", "form", async function (this: HTMLFormElement, e: any) {
-		const submitter = e.originalEvent?.submitter as HTMLElement | undefined;
+	$(document).on(
+		"submit",
+		"form",
+		async function (this: HTMLFormElement, e: any) {
+			const submitter = e.originalEvent?.submitter as HTMLElement | undefined;
 
-		if (!submitter) return;
+			if (!submitter) return;
 
-		const $btn = $(submitter);
-		const key = String($btn.data("key") ?? "");
-		if (!key) return;
+			const $btn = $(submitter);
+			const key = String($btn.data("key") ?? "");
+			if (!key) return;
 
-		// カート操作キーだけ拾う
-		const allowed = [
-			"into_cart",
-			"trush_out",
-			"calc_again",
-			"soon_buy",
-			"go_shopify",
-			"go_checkout",
-		];
-		if (!allowed.includes(key)) return;
+			// カート操作キーだけ拾う
+			const allowed = [
+				"into_cart",
+				"trush_out",
+				"calc_again",
+				"soon_buy",
+				"go_shopify",
+				"go_checkout",
+			];
+			if (!allowed.includes(key)) return;
 
-		// 自分のプラグイン領域だけ（安全）
-		const modal_id = $(".wp-block-itmar-cart-block").data("cart_id");
-		const $scope = $btn.closest(`#${modal_id}, .wp-block-itmar-product-block`);
-		if ($scope.length === 0) return;
+			// 自分のプラグイン領域だけ（安全）
+			const modal_id = $(".wp-block-itmar-cart-block").data("cart_id");
+			const $scope = $btn.closest(
+				`#${modal_id}, .wp-block-itmar-product-block`,
+			);
+			if ($scope.length === 0) return;
 
-		e.preventDefault();
+			e.preventDefault();
 
-		// cartRoot は “最初の cart-block” を使う（複数あるならルール決め可能）
-		const cartRoot = cartBlocks[0];
-		if (!cartRoot) return;
-		const ctx = ctxByRoot.get(cartRoot) ?? (await initCartContext(cartRoot));
-		if (!ctx) return;
-		ctxByRoot.set(cartRoot, ctx);
+			// cartRoot は “最初の cart-block” を使う（複数あるならルール決め可能）
+			const cartRoot = cartBlocks[0];
+			if (!cartRoot) return;
+			const ctx = ctxByRoot.get(cartRoot) ?? (await initCartContext(cartRoot));
+			if (!ctx) return;
+			ctxByRoot.set(cartRoot, ctx);
 
-		await handleCartAction(submitter, $(this), ctx);
-	});
+			await handleCartAction(submitter, $(this), ctx);
+		},
+	);
 
 	// 既存コンテンツでチェックアウトボタンがform外に置かれていても動作させる。
-	$(document).on("click", 'button[data-key="go_checkout"]', async function (
-		this: HTMLButtonElement,
-		e: any,
-	) {
-		const $button = $(this);
-		if ($button.closest("form").length) return;
-		e.preventDefault();
-		const cartRoot = cartBlocks[0];
-		if (!cartRoot) return;
-		const ctx = ctxByRoot.get(cartRoot) ?? (await initCartContext(cartRoot));
-		if (!ctx) return;
-		ctxByRoot.set(cartRoot, ctx);
-		await handleCartAction(this, $button.closest(".wp-block-itmar-design-group"), ctx);
-	});
+	$(document).on(
+		"click",
+		'button[data-key="go_checkout"]',
+		async function (this: HTMLButtonElement, e: any) {
+			const $button = $(this);
+			if ($button.closest("form").length) return;
+			e.preventDefault();
+			const cartRoot = cartBlocks[0];
+			if (!cartRoot) return;
+			const ctx = ctxByRoot.get(cartRoot) ?? (await initCartContext(cartRoot));
+			if (!ctx) return;
+			ctxByRoot.set(cartRoot, ctx);
+			await handleCartAction(
+				this,
+				$button.closest(".wp-block-itmar-design-group"),
+				ctx,
+			);
+		},
+	);
 })();

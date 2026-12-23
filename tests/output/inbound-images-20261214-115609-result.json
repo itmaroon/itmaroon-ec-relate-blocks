@@ -1,0 +1,268 @@
+{
+    "store": "ITMAR Showroom Demo",
+    "started": "2026-12-14T11:56:09+00:00",
+    "completed": "2026-12-14T11:56:22+00:00",
+    "products": [
+        {
+            "post_id": 7255,
+            "title": "Selling Plans Ski Wax",
+            "before": {
+                "thumbnail": 7439,
+                "gallery": [
+                    7440,
+                    7441
+                ]
+            },
+            "after": {
+                "thumbnail": 7439,
+                "gallery": [
+                    7440,
+                    7441
+                ]
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7256,
+            "title": "The Inventory Not Tracked Snowboard",
+            "before": {
+                "thumbnail": 7442,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7442,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7257,
+            "title": "The Minimal Snowboard",
+            "before": {
+                "thumbnail": 0,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 0,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7258,
+            "title": "The Compare at Price Snowboard",
+            "before": {
+                "thumbnail": 7443,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7443,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7259,
+            "title": "The Out of Stock Snowboard",
+            "before": {
+                "thumbnail": 7444,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7444,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7260,
+            "title": "The Archived Snowboard",
+            "before": {
+                "thumbnail": 7445,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7445,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7261,
+            "title": "The Draft Snowboard",
+            "before": {
+                "thumbnail": 7446,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7446,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7262,
+            "title": "The Hidden Snowboard",
+            "before": {
+                "thumbnail": 7447,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7447,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7263,
+            "title": "The Videographer Snowboard",
+            "before": {
+                "thumbnail": 7448,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7448,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7264,
+            "title": "The Collection Snowboard: Hydrogen",
+            "before": {
+                "thumbnail": 7449,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7449,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7265,
+            "title": "The Complete Snowboard",
+            "before": {
+                "thumbnail": 7450,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7450,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7266,
+            "title": "Gift Card",
+            "before": {
+                "thumbnail": 7451,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7451,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7267,
+            "title": "The Multi-location Snowboard",
+            "before": {
+                "thumbnail": 7452,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7452,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7268,
+            "title": "The 3p Fulfilled Snowboard",
+            "before": {
+                "thumbnail": 7453,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7453,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7269,
+            "title": "The Multi-managed Snowboard",
+            "before": {
+                "thumbnail": 7454,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7454,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7270,
+            "title": "The Collection Snowboard: Oxygen",
+            "before": {
+                "thumbnail": 7455,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7455,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7271,
+            "title": "The Collection Snowboard: Liquid",
+            "before": {
+                "thumbnail": 7456,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7456,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": false
+        },
+        {
+            "post_id": 7304,
+            "title": "【同期確認用】ITMAR WordPress連携テスト 20261210（更新済み）",
+            "before": {
+                "thumbnail": 7305,
+                "gallery": []
+            },
+            "after": {
+                "thumbnail": 7305,
+                "gallery": []
+            },
+            "local_files_readable": true,
+            "manual_images_preserved": true
+        }
+    ],
+    "errors": [],
+    "blocked_http_requests": 0,
+    "new_outbound_jobs": 0
+}

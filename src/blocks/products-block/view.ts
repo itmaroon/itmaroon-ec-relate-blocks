@@ -56,6 +56,7 @@ function initProductsBlock($: any): void {
 	if (main_block.length < 1) return;
 
 	const ctx = registerPickup(main_block[0]);
+	if (!ctx) return;
 
 	// ひな型の要素をスケルトンスクリーンでラップ（元コード踏襲）
 	main_block
@@ -82,12 +83,10 @@ function initProductsBlock($: any): void {
 			// ✅ state 変更を購読して  を実行
 			// 3) 購読（fetch条件が変わった時だけ実行）
 			let prevKey: string | null = null;
-			let productData: ProductResponse;
+			let filterKey: string | null = null;
+			let cursorByPage: Record<number, string | null> = { 0: null };
+			let requestId = 0;
 			subscribe(ctx.id, async (ctxNow) => {
-				// テンプレ以外をクリア・テンプレ（待ち状態）表示
-				main_block.children().not(".template_unit").remove();
-				main_block.find(".unit_hide").show();
-
 				//共有情報（コンテキスト）の取得
 				const s = ctxNow.state;
 				const pageNum = s.page ?? 0;
@@ -97,7 +96,12 @@ function initProductsBlock($: any): void {
 				);
 				const updatedFrom = s.periodQueryObj?.after || null;
 				const updatedTo = s.periodQueryObj?.before || null;
-				const cursorByPage = s.cursorByPage || { 0: null };
+				const nextFilterKey = JSON.stringify({ itemNum, fields: field_keys,
+					searchKeyWord, updatedFrom, updatedTo, categoryIds: selectedCategoryIds });
+				if (filterKey !== nextFilterKey) {
+					cursorByPage = { 0: null };
+					filterKey = nextFilterKey;
+				}
 
 				// targetPage 以下で一番近い anchorPage を探す
 				const candidatePages = Object.keys(cursorByPage)
@@ -113,8 +117,6 @@ function initProductsBlock($: any): void {
 				const key = JSON.stringify({
 					pageNum,
 					itemNum,
-					anchorPage,
-					anchorCursor,
 					fields: field_keys,
 					searchKeyWord: searchKeyWord,
 					updatedFrom: updatedFrom,
@@ -125,9 +127,13 @@ function initProductsBlock($: any): void {
 				//キーに変更がなければ終了（無限ループ防止に不可欠）
 				if (key === prevKey) return;
 				prevKey = key;
+				const currentRequest = ++requestId;
+				// total の通知だけでは表示中の商品を消さない。
+				main_block.children().not(".template_unit").remove();
+				main_block.find(".unit_hide").show();
 				try {
 					//登録されている商品の情報
-					productData = await apiFetch<ProductResponse>({
+					const productData = await apiFetch<ProductResponse>({
 						path: "/itmar-ec-relate/v1/get-product",
 						method: "POST",
 						data: {
@@ -143,21 +149,15 @@ function initProductsBlock($: any): void {
 							includeCount: true,
 						},
 					});
+					if (currentRequest !== requestId) return;
 
 					// ✅ 次ページ先頭カーソルをキャッシュ（戻る/任意ジャンプを速くする）
 					const endCursor = productData?.pageInfo?.endCursor ?? null;
 
 					if (endCursor) {
-						const next = { ...cursorByPage, [pageNum + 1]: endCursor };
-						setState(ctxNow.id, {
-							total: productData.count.count,
-							cursorByPage: next,
-						});
-					} else {
-						setState(ctxNow.id, {
-							total: 0,
-						});
+						cursorByPage[pageNum + 1] = endCursor;
 					}
+					setState(ctxNow.id, { total: productData.count.count });
 
 					//商品情報の表示（元コード踏襲）
 					replaceContent(productData.products, main_block);
@@ -165,6 +165,8 @@ function initProductsBlock($: any): void {
 					//ひな型部分は非表示（元コード踏襲）
 					main_block.find(".unit_hide").hide();
 				} catch (err) {
+					if (currentRequest !== requestId) return;
+					prevKey = null;
 					const status = errorStatus(err);
 					if (status === 401 || status === 403) {
 						console.error(errorMessage(err));

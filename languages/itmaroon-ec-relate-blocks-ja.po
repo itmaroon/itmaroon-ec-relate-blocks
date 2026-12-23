@@ -696,3 +696,60 @@ msgstr "お買い物を続けるには Shopify での本人確認が必要です
 #: src/blocks/cart-block/view.ts
 msgid "Your identity has been verified. Please add the item to your cart again."
 msgstr "本人確認が完了しました。もう一度カートに入れてください。"
+
+msgid "Shopify → WordPress: import products"
+msgstr "Shopify → WordPress：商品を取り込む"
+
+msgid "Queue Shopify → WordPress import"
+msgstr "Shopify → WordPress の取り込みをキューに追加"
+
+msgid "WordPress → Shopify: send a product"
+msgstr "WordPress → Shopify：商品を送信する"
+
+msgid "Select a saved, published product. WP-Cron sends its title, excerpt and body, featured image and gallery after the usual waiting period (normally one minute). Unlinked products are created on Shopify; existing prices and inventory are preserved."
+msgstr "保存済みの公開商品を選択してください。通常の待機時間（原則1分）を経て、WP-Cronがタイトル・抜粋と本文・アイキャッチとギャラリーを送信します。未連携の商品はShopifyに新規作成されます。連携済み商品の価格・在庫は変更しません。"
+
+msgid "No published product posts are available."
+msgstr "送信できる公開済みの商品投稿がありません。"
+
+msgid "Product to send"
+msgstr "送信する商品"
+
+msgid "Select a product"
+msgstr "商品を選択してください"
+
+msgid "Queue WordPress → Shopify send"
+msgstr "WordPress → Shopify の送信をキューに追加"
+
+msgid "WordPress → Shopify: the selected product was queued."
+msgstr "WordPress → Shopify：選択した商品をキューに追加しました。"
+
+msgid "WordPress → Shopify: send all published products"
+msgstr "WordPress → Shopify：すべての公開投稿を送信する"
+
+msgid "Product post type: %s"
+msgstr "対象の投稿タイプ：%s"
+
+msgid "All saved, published posts of this type are queued. Drafts and private posts are excluded. Titles, excerpt and body, featured images and the selected image fields are sent after the usual waiting period (normally one minute). Unlinked products are created; existing prices and inventory are preserved."
+msgstr "この投稿タイプの保存済み・公開済み投稿をすべてキューに追加します。下書き・非公開投稿は対象外です。通常の待機時間（原則1分）を経て、タイトル・抜粋と本文・アイキャッチと選択した画像フィールドを送信します。未連携の商品は新規作成し、連携済み商品の価格・在庫は変更しません。"
+
+msgid "Image fields to send"
+msgstr "Shopifyへ送信する画像フィールド"
+
+msgid "The featured image is always included first. Select additional ACF/SCF image or gallery fields. Duplicate images are sent once. This setting also applies to automatic synchronization."
+msgstr "アイキャッチは常に先頭で送信します。追加で送信するACF/SCFの画像・ギャラリーフィールドを選択してください。同じ画像は重複して送信しません。この設定は自動同期にも適用されます。"
+
+msgid "No related image or gallery fields were found. Only the featured image will be sent."
+msgstr "関連付けられた画像・ギャラリーフィールドが見つかりません。アイキャッチだけを送信します。"
+
+msgid "Save image fields"
+msgstr "画像フィールドの設定を保存"
+
+msgid "Save and queue all published products → Shopify"
+msgstr "設定を保存し、すべての公開投稿をShopify送信キューに追加"
+
+msgid "Product settings"
+msgstr "商品表示設定"
+
+msgid "EC Integration Settings"
+msgstr "EC連携設定"

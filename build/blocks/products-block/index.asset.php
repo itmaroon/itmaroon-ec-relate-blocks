@@ -1,6 +1,5 @@
 <?php return array(
 	'dependencies' => array(
-		'lodash',
 		'react',
 		'react-jsx-runtime',
 		'wp-api-fetch',
@@ -9,8 +8,7 @@
 		'wp-components',
 		'wp-data',
 		'wp-element',
-		'wp-i18n',
-		'wp-url'
+		'wp-i18n'
 	),
-	'version' => 'b45d27cc659001381c53'
+	'version' => '1acf7013b3869b2fbdcc'
 );

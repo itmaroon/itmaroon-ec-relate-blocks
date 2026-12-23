@@ -9,6 +9,9 @@ use WP_Error;
 use Itmar\ShopifyClassPackage\Infrastructure\Queue\CommerceQueue;
 use Itmar\ShopifyClassPackage\Infrastructure\Queue\PermanentQueueException;
 use Itmar\ShopifyClassPackage\Support\ShopifyApi;
+use Itmar\ShopifyClassPackage\Support\ProductCreationOrder;
+use Itmar\ShopifyClassPackage\Support\ProductImages;
+use Itmar\ShopifyClassPackage\Support\ProductImageFields;
 
 if (! defined('ABSPATH')) exit;
 
@@ -59,6 +62,7 @@ final class ProductController extends BaseController
      */
     public function registerWpHooks(): void
     {
+        ProductCreationOrder::register_admin($this->productPostType());
         $this->registerProductConnectionMeta();
         $this->clearLegacySyncCron();
 
@@ -266,6 +270,7 @@ final class ProductController extends BaseController
             if (empty($edges)) {
                 return $this->ok([
                     'products' => [],
+                    'count' => $adminPage['count'] ?? ['count' => 0, 'precision' => 'EXACT'],
                     'pageInfo' => [
                         'hasNextPage' => (bool)($pageInfo['hasNextPage'] ?? false),
                         'endCursor'   => $pageInfo['endCursor'] ?? null,
@@ -561,14 +566,13 @@ final class ProductController extends BaseController
     {
         if ($targetPage <= 0) return null;
 
-        // ★ ここはあなたのフロントが持っている cursor の意味に依存します。
-        // 多くの実装では「anchorCursor は anchorPage を取得したときの endCursor」なので、
-        // 次に取得できるのは anchorPage+1 です。
+        // anchorCursor は anchorPage の先頭（直前ページの endCursor）。
+        // targetPage 自体は呼び出し元で取得するので、直前までだけ進める。
         $cursor = $anchorCursor;
-        $pageToFetch = ($cursor === null) ? 0 : ($anchorPage + 1);
+        $pageToFetch = ($cursor === null) ? 0 : $anchorPage;
 
         // targetPage の直前ページまで進めて、その endCursor を返す
-        while ($pageToFetch <= $targetPage) {
+        while ($pageToFetch < $targetPage) {
             $page = $this->admin_fetch_ids_page_and_count(
                 $shopDomain,
                 $adminToken,
@@ -836,6 +840,7 @@ final class ProductController extends BaseController
         register_post_meta($this->productPostType(), '_itmar_shopify_cache_compare_at_price', $cacheArgs + ['type' => 'string', 'default' => '']);
         register_post_meta($this->productPostType(), '_itmar_shopify_cache_currency_code', $cacheArgs + ['type' => 'string', 'default' => '']);
         register_post_meta($this->productPostType(), '_itmar_shopify_cache_inventory_quantity', $cacheArgs + ['type' => 'integer', 'default' => 0]);
+        register_post_meta($this->productPostType(), ProductCreationOrder::META, $cacheArgs + ['type'=>'string','default'=>'']);
     }
 
     public function clearLegacySyncCron(): void
@@ -924,7 +929,33 @@ final class ProductController extends BaseController
         return $queueId;
     }
 
-    private function enqueueProductSync(int $postId): void
+    /** Queue one saved, published product from the administrator's manual form. */
+    public function enqueueProductUpload(int $postId)
+    {
+        if(!current_user_can('edit_post',$postId))return new WP_Error('forbidden','You cannot edit this product.');
+        if(get_post_type($postId)!==$this->productPostType()||get_post_status($postId)!=='publish')return new WP_Error('invalid_product','Select a published product post.');
+        $domain=strtolower(trim((string)get_option('shopify_shop_domain','')));
+        if($domain===''||(string)get_option('shopify_admin_token','')==='')return new WP_Error('missing_settings','Shopify connection settings are missing.');
+        $id=(string)get_post_meta($postId,'shopify_product_id',true);
+        if($id!==''&&strtolower(trim((string)get_post_meta($postId,'_itmar_shopify_shop_domain',true)))!==$domain)return new WP_Error('foreign_store','This product is linked to another Shopify store.');
+        return $this->enqueueProductSync($postId)??new WP_Error('not_queued','The product could not be queued.');
+    }
+
+    public function enqueueAllProductUploads(): array
+    {
+        CommerceQueue::instance()->beginRun('outbound');
+        try {
+        $summary=['queued'=>0,'skipped'=>0,'errors'=>[]];$offset=0;
+        do{
+            $ids=get_posts(['post_type'=>$this->productPostType(),'post_status'=>'publish','numberposts'=>200,'offset'=>$offset,'orderby'=>'ID','order'=>'ASC','fields'=>'ids']);
+            foreach($ids as$id){$result=$this->enqueueProductUpload((int)$id);if($result instanceof WP_Error){$summary['skipped']++;if(count($summary['errors'])<5)$summary['errors'][]='#'.(int)$id.': '.$result->get_error_message();}else{$summary['queued']++;}}
+            $offset+=count($ids);
+        }while(count($ids)===200);
+        return$summary;
+        } finally { CommerceQueue::instance()->endRun('outbound'); }
+    }
+
+    private function enqueueProductSync(int $postId)
     {
         if (
             $this->suppressQueueing ||
@@ -940,53 +971,32 @@ final class ProductController extends BaseController
 
         $productId = trim((string) get_post_meta($postId, 'shopify_product_id', true));
         $isNewProduct = $productId === '';
-        $action = $isNewProduct ? 'create_product' : 'verify_connection';
+        $action = $isNewProduct ? 'create_product' : 'update_product';
+        $shopDomain = strtolower(trim((string) get_option('shopify_shop_domain', '')));
         $delay = (int) apply_filters('itmar_commerce_product_settle_delay', MINUTE_IN_SECONDS, $postId);
         $queued = CommerceQueue::instance()->enqueue([
             'provider'            => 'shopify',
-            'direction'           => $isNewProduct ? 'outbound' : 'reconcile',
+            'direction'           => 'outbound',
             'action'              => $action,
             'object_type'         => 'product',
             'post_id'             => $postId,
             'external_product_id' => $productId,
-            'payload'             => ['post_modified_gmt' => (string) get_post_field('post_modified_gmt', $postId)],
+            'payload'             => [
+                'post_modified_gmt' => (string) get_post_field('post_modified_gmt', $postId),
+                'shop_domain' => $shopDomain,
+            ],
             'delay'               => max(0, $delay),
             'dedupe_key'          => 'shopify|' . $action . '|post|' . $postId,
         ]);
 
         if ($queued instanceof WP_Error) {
             $this->markSyncStatus($postId, 'error', $queued->get_error_message());
-            return;
+            return $queued;
         }
 
-        // 新規作成は投稿単位で必ず実行する。カタログ走査への集約は既存商品の照合だけに適用する。
-        if ($isNewProduct) {
-            $this->markSyncStatus($postId, 'pending');
-            return;
-        }
-
-        $queue = CommerceQueue::instance();
-        $threshold = (int) apply_filters('itmar_commerce_bulk_verification_threshold', 20);
-        $threshold = max(2, $threshold);
-        $shopDomain = strtolower(trim((string) get_option('shopify_shop_domain', '')));
-        if (
-            $queue->hasWaitingDedupeSource('shopify|scan_catalog|' . $shopDomain) ||
-            $queue->countWaiting('shopify', 'verify_connection') >= $threshold
-        ) {
-            $settleDelay = (int) apply_filters(
-                'itmar_commerce_bulk_settle_delay',
-                MINUTE_IN_SECONDS
-            );
-            $scan = $this->enqueueCatalogScan(true, false, max(0, $settleDelay));
-            if (!($scan instanceof WP_Error)) {
-                $queue->supersedeWaiting(
-                    'shopify',
-                    'verify_connection',
-                    'Superseded by a debounced Shopify catalog scan.'
-                );
-            }
-        }
+        // 作成・更新は受信スキャンで代替できない。同一投稿の連続保存だけをキューで集約する。
         $this->markSyncStatus($postId, 'pending');
+        return $queued;
     }
 
     /**
@@ -1072,7 +1082,7 @@ final class ProductController extends BaseController
             '_edit_last',
             '_wp_old_slug',
         ];
-        if (in_array($metaKey, $ignoredKeys, true)) return;
+        if (in_array($metaKey, $ignoredKeys, true) || str_starts_with($metaKey, '_itmar_shopify_')) return;
 
         $this->enqueueProductSync($postId);
     }
@@ -1105,7 +1115,12 @@ final class ProductController extends BaseController
         if ($action === 'finalize_catalog_scan') {
             return $this->finalizeCatalogScan($item);
         }
-        if ($action === 'create_product') {
+        if (in_array($action, ['create_product', 'update_product'], true)) {
+            $queuedDomain = strtolower(trim((string) ($item['payload']['shop_domain'] ?? '')));
+            $currentDomain = strtolower(trim((string) get_option('shopify_shop_domain', '')));
+            if ($queuedDomain === '' || $queuedDomain !== $currentDomain) {
+                throw new PermanentQueueException('The Shopify store changed after this product sync was queued. Save the product again.');
+            }
             $postId = absint($item['post_id'] ?? 0);
             if ($postId === 0 || !get_post($postId) || get_post_type($postId) !== $this->productPostType()) {
                 return true;
@@ -1116,6 +1131,12 @@ final class ProductController extends BaseController
             }
 
             $productId = trim((string) get_post_meta($postId, 'shopify_product_id', true));
+            if ($action === 'update_product') {
+                if ($productId === '' || $productId !== (string) ($item['external_product_id'] ?? '')) {
+                    throw new PermanentQueueException('The Shopify product link changed after this update was queued. Save the product again.');
+                }
+                return $this->syncProductFromPost($postId);
+            }
             $creationStarted = (string) get_post_meta($postId, '_itmar_shopify_creation_started_at', true);
             // 初回実行前に別経路からIDが入った場合は、既存商品を上書きせず照合へ切り替える。
             // 再試行時のIDは前回の作成成功後に保存したものなので、在庫・画像処理から安全に再開する。
@@ -1157,7 +1178,7 @@ final class ProductController extends BaseController
 
         try {
             $body = $this->shopifyRequest(
-                ShopifyApi::adminUrl($shopDomain, "products/{$productId}.json?fields=id,title,status,updated_at,image,variants"),
+                ShopifyApi::adminUrl($shopDomain, "products/{$productId}.json?fields=id,title,status,created_at,updated_at,image,variants"),
                 [
                     'method'  => 'GET',
                     'headers' => ['X-Shopify-Access-Token' => $adminToken],
@@ -1180,6 +1201,7 @@ final class ProductController extends BaseController
                 update_post_meta($postId, '_itmar_shopify_cache_title', (string) ($product['title'] ?? ''));
                 update_post_meta($postId, '_itmar_shopify_cache_status', (string) ($product['status'] ?? ''));
                 update_post_meta($postId, '_itmar_shopify_cache_updated_at', (string) ($product['updated_at'] ?? ''));
+                ProductCreationOrder::remember($postId,(string)($product['created_at']??''));
                 update_post_meta($postId, '_itmar_shopify_cache_price', (string) ($variant['price'] ?? ''));
                 update_post_meta($postId, '_itmar_shopify_cache_compare_at_price', (string) ($variant['compare_at_price'] ?? ''));
                 update_post_meta($postId, '_itmar_shopify_cache_sku', (string) ($variant['sku'] ?? ''));
@@ -1256,6 +1278,7 @@ query ItmarCatalogProducts($first: Int!, $after: String) {
       vendor
       productType
       tags
+      createdAt
       updatedAt
       featuredMedia {
         ... on MediaImage { image { url altText } }
@@ -1403,6 +1426,7 @@ GRAPHQL;
             'vendor'           => sanitize_text_field((string) ($product['vendor'] ?? '')),
             'product_type'     => sanitize_text_field((string) ($product['productType'] ?? '')),
             'tags'             => array_values(array_map('sanitize_text_field', is_array($product['tags'] ?? null) ? $product['tags'] : [])),
+            'created_at'       => ProductCreationOrder::normalize((string) ($product['createdAt'] ?? '')),
             'updated_at'       => sanitize_text_field((string) ($product['updatedAt'] ?? '')),
             'currency_code'    => $currencyCode,
             'image_url'        => esc_url_raw((string) ($featuredImage['url'] ?? '')),
@@ -1537,7 +1561,7 @@ GRAPHQL;
                     'post_title'   => $title,
                     'post_name'    => sanitize_title((string) ($product['handle'] ?? '')),
                     'post_content' => (string) ($product['description_html'] ?? ''),
-                    'post_excerpt' => wp_trim_words(wp_strip_all_tags((string) ($product['description_html'] ?? '')), 55),
+                    'post_excerpt' => '',
                 ]), true);
                 if ($inserted instanceof WP_Error) {
                     return new WP_Error('itmar_shopify_post_insert_failed', $inserted->get_error_message(), ['retryable' => true]);
@@ -1554,13 +1578,17 @@ GRAPHQL;
                 update_post_meta($postId, 'shopify_variant_id', (string) $firstVariant['id']);
             }
 
-            // Shopify を正として扱う販売情報。既存の本文・タイトル・画像・分類は触らない。
+            // Shopify を正として扱う販売情報。既存の本文・タイトル・分類は触らない。
+            if(ProductImages::canImport($postId)){
+                ProductImages::import($postId,$this->fetchProductImages($productId),$queuedDomain,$productId);
+            }
             update_post_meta($postId, 'prices_sales_price', (string) ($firstVariant['price'] ?? ''));
             update_post_meta($postId, 'prices_list_price', (string) ($firstVariant['compare_at_price'] ?? ''));
             update_post_meta($postId, 'quantity', isset($firstVariant['inventory_quantity']) ? (int) $firstVariant['inventory_quantity'] : 0);
             update_post_meta($postId, '_itmar_shopify_cache_title', (string) ($product['title'] ?? ''));
             update_post_meta($postId, '_itmar_shopify_cache_status', (string) ($product['status'] ?? ''));
             update_post_meta($postId, '_itmar_shopify_cache_updated_at', (string) ($product['updated_at'] ?? ''));
+            ProductCreationOrder::remember($postId,(string)($product['created_at']??''));
             update_post_meta($postId, '_itmar_shopify_cache_price', (string) ($firstVariant['price'] ?? ''));
             update_post_meta($postId, '_itmar_shopify_cache_compare_at_price', (string) ($firstVariant['compare_at_price'] ?? ''));
             update_post_meta($postId, '_itmar_shopify_cache_sku', (string) ($firstVariant['sku'] ?? ''));
@@ -1732,7 +1760,7 @@ GRAPHQL;
 
 
     /**
-     * WP → Shopify の商品作成処理。
+     * WP → Shopify の商品作成・紹介情報の更新。
      * 作成後の補助処理に失敗して再試行された場合だけ、保存済みIDの商品を更新して処理を完遂する。
      *
      * @return true|WP_Error
@@ -1752,7 +1780,9 @@ GRAPHQL;
         try {
             // 投稿情報
             $title         = get_the_title($postId);
-            $description   = get_the_excerpt($postId);
+            $excerpt=trim((string)get_post_field('post_excerpt',$postId));
+            $content=(string)get_post_field('post_content',$postId);
+            $description=trim(wp_kses_post(($excerpt!==''?wpautop($excerpt)."\n\n":'').(has_blocks($content)?do_blocks($content):wpautop($content))));
 
             // 価格・定価・在庫の正本は Shopify（processProductImport がその写しを保存する）。
             // 更新時は送らない。送ると、保存のたびに古い写しで Shopify の値を上書きしてしまう
@@ -1775,6 +1805,11 @@ GRAPHQL;
 
             $productId = (string) get_post_meta($postId, 'shopify_product_id', true);
             $isCreate  = $productId === '';
+            $initialSync = $isCreate || (string) get_post_meta($postId, '_itmar_shopify_creation_started_at', true) !== '';
+            $linkedDomain = strtolower(trim((string) get_post_meta($postId, '_itmar_shopify_shop_domain', true)));
+            if (!$isCreate && $linkedDomain !== strtolower(trim($shopDomain))) {
+                throw new PermanentQueueException('This product is not linked to the currently configured Shopify store.');
+            }
 
             $productData = [
                 'product' => [
@@ -1785,6 +1820,8 @@ GRAPHQL;
 
             // 更新時はバリエーションを送らない（Shopify 側の価格・在庫設定は変更されない）。
             if ($isCreate) {
+                // 補助処理が完了する前に、既定の公開先へ商品が並ばないよう下書きから始める。
+                $productData['product']['status'] = 'draft';
                 $variant = [
                     'option1'              => 'Default Title',
                     'inventory_management' => 'shopify',
@@ -1799,11 +1836,7 @@ GRAPHQL;
                 }
                 $productData['product']['variants'] = [$variant];
 
-                // 価格が無いまま作ると0円で販売チャネルに並んでしまうので、下書きで作る。
-                // Shopify で価格を入れて公開すれば、以後の更新でステータスは変更しない。
-                if (!$hasPrice) {
-                    $productData['product']['status'] = 'draft';
-                }
+                // 価格未入力・0円のときは下書きのまま。Shopifyで設定後の公開状態は維持する。
             }
 
             if (!$isCreate) {
@@ -1861,6 +1894,7 @@ GRAPHQL;
                 }
                 // 作成に成功した時点で保存し、後続処理の失敗による重複作成を防ぐ。
                 update_post_meta($postId, 'shopify_product_id', $productId);
+                update_post_meta($postId, '_itmar_shopify_shop_domain', strtolower(trim($shopDomain)));
             }
 
             $responseVariantId = (string) ($body['product']['variants'][0]['id'] ?? '');
@@ -1869,12 +1903,13 @@ GRAPHQL;
             }
             $variantId = (string) get_post_meta($postId, 'shopify_variant_id', true);
 
-            // 公開状態は WordPress の公開に従って販売中にする。ただし Shopify 側の価格が
-            // まだ0円（価格未入力で下書き作成した直後など）なら販売中にしない。
+            // チャネル公開は新規作成時だけ。既存商品の下書き・アーカイブ・公開先を尊重する。
             $shopifyPrice = (float) ($body['product']['variants'][0]['price'] ?? 0);
-            $this->publishToChannel((int) $productId, $channelName, $shopifyPrice > 0);
+            if ($initialSync && $shopifyPrice > 0 && $channelName !== '') {
+                $this->publishToChannel((int) $productId, $channelName, true);
+            }
             // 在庫も新規作成時の初期値としてだけ送る。
-            if ($variantId !== '' && $isCreate && $hasQuantity) {
+            if ($variantId !== '' && $initialSync && $hasQuantity) {
                 $this->syncInventory($postId, $shopDomain, $adminToken, $variantId, (int) $quantityMeta);
             }
             $this->syncImages($postId, $shopDomain, $adminToken, $productId);
@@ -1885,13 +1920,14 @@ GRAPHQL;
             $remoteState = sanitize_key((string) ($body['product']['status'] ?? 'active')) ?: 'active';
             update_post_meta($postId, '_itmar_shopify_shop_domain', strtolower(trim($shopDomain)));
             update_post_meta($postId, '_itmar_shopify_cache_title', (string) ($body['product']['title'] ?? $title));
+            ProductCreationOrder::remember($postId,(string)($body['product']['created_at']??''));
             update_post_meta($postId, '_itmar_shopify_cache_status', $remoteState);
             update_post_meta($postId, '_itmar_shopify_cache_price', (string) ($responseVariant['price'] ?? ''));
             update_post_meta($postId, '_itmar_shopify_cache_compare_at_price', (string) ($responseVariant['compare_at_price'] ?? ''));
             update_post_meta(
                 $postId,
                 '_itmar_shopify_cache_inventory_quantity',
-                ($isCreate && $hasQuantity) ? max((int) $quantityMeta, 0) : max((int) ($responseVariant['inventory_quantity'] ?? 0), 0)
+                ($initialSync && $hasQuantity) ? max((int) $quantityMeta, 0) : max((int) ($responseVariant['inventory_quantity'] ?? 0), 0)
             );
             update_post_meta($postId, '_itmar_shopify_cache_checked_at', current_time('mysql', true));
             update_post_meta($postId, '_itmar_shopify_remote_state', $remoteState);
@@ -1904,7 +1940,8 @@ GRAPHQL;
             if (defined('WP_DEBUG') && WP_DEBUG) {
                 error_log(sprintf('[Shopify sync post_id=%d] %s', $postId, $e->getMessage()));
             }
-            $retryable = !preg_match('/HTTP (401|403)\b/', $e->getMessage())
+            $retryable = !($e instanceof PermanentQueueException)
+                && !preg_match('/HTTP (400|401|403|404|422)\b/', $e->getMessage())
                 && $e->getMessage() !== 'Shopify credentials are not configured.';
             return new WP_Error(
                 'itmar_shopify_product_sync_failed',
@@ -1982,12 +2019,41 @@ GRAPHQL;
         );
     }
 
+    /** Read the ordered image list for synchronization and portable demo snapshots. */
+    public function fetchProductImages(string $productId): array {
+        $images=[];$after=null;
+        do{
+            $data=$this->gql('query ImportProductImages($id: ID!, $after: String) { product(id: $id) { media(first: 100, after: $after, sortKey: POSITION) { nodes { mediaContentType ... on MediaImage { image { url altText } } } pageInfo { hasNextPage endCursor } } } }',['id'=>'gid://shopify/Product/'.$productId,'after'=>$after]);
+            $media=$data['product']['media']??null;
+            if(!is_array($media))throw new \RuntimeException('Shopify product images could not be read.');
+            foreach($media['nodes']??[]as$node){
+                if(($node['mediaContentType']??'')!=='IMAGE')continue;
+                if(empty($node['image']['url']))throw new \RuntimeException('Shopify image is not ready. Retry the import later.');
+                $images[]=$node['image'];
+            }
+            $next=$media['pageInfo']['endCursor']??null;
+            if(!empty($media['pageInfo']['hasNextPage'])&&(!$next||$next===$after))throw new \RuntimeException('Invalid Shopify image pagination.');
+            $after=$next;
+        }while(!empty($media['pageInfo']['hasNextPage']));
+        return$images;
+    }
+
     private function syncImages(
         int $postId,
         string $shopDomain,
         string $adminToken,
         string $productId
     ): void {
+        $attachmentIds = [];
+        $thumbnailId = get_post_thumbnail_id($postId);
+        if ($thumbnailId) {
+            $attachmentIds[] = (int) $thumbnailId;
+        }
+        $attachmentIds=array_merge($attachmentIds,ProductImageFields::images($postId));
+        $attachmentIds = array_values(array_unique(array_filter($attachmentIds)));
+        // Shopify から取り込んだ投稿など、ローカル画像が無い場合はリモート画像を消さない。
+        if ($attachmentIds === []) return;
+
         $imageList = $this->shopifyRequest(
             ShopifyApi::adminUrl($shopDomain, "products/{$productId}/images.json"),
             [
@@ -1998,21 +2064,6 @@ GRAPHQL;
             'Shopify image retrieval'
         );
         $oldImages = is_array($imageList['images'] ?? null) ? $imageList['images'] : [];
-
-        $attachmentIds = [];
-        $thumbnailId = get_post_thumbnail_id($postId);
-        if ($thumbnailId) {
-            $attachmentIds[] = (int) $thumbnailId;
-        }
-        $gallery = function_exists('get_field') ? get_field('gallery', $postId) : null;
-        if (is_array($gallery)) {
-            foreach ($gallery as $image) {
-                if (is_array($image) && isset($image['id'])) {
-                    $attachmentIds[] = (int) $image['id'];
-                }
-            }
-        }
-        $attachmentIds = array_values(array_unique(array_filter($attachmentIds)));
 
         // 新画像をすべて登録できるまで既存画像を残す。
         $newImageIds = [];
@@ -2088,13 +2139,9 @@ GRAPHQL;
     // ★ GraphQL（Admin）公開ヘルパ
     // =========================
 
-    /** ★ Publication ID を名前から解決（Online Store は固定ID -1 を使用） */
+    /** Publication ID を設定したチャネル名から解決する。 */
     private function resolvePublicationId(string $publicationName = 'Online Store'): string
     {
-        if ('Online Store' === $publicationName) {
-            return 'gid://shopify/Publication/-1';
-        }
-
         $q = 'query($first: Int!) {
             publications(first: $first) {
                 nodes { id name }

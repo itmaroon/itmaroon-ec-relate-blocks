@@ -6,6 +6,7 @@ import {
 	PanelRow,
 	TextControl,
 	RangeControl,
+	SelectControl,
 } from "@wordpress/components";
 
 import {
@@ -116,8 +117,16 @@ export default function Edit({
 	const domType = "div";
 	const insert_id =
 		parentBlock?.name === "itmar/slide-mv" ? parentId : clientId;
+	// The saved rebuild cache can lag behind real InnerBlocks after a pattern or
+	// template update. Never replace the current design with that older cache.
+	const rebuildSnapshot = useMemo(
+		() => innerBlocks.length > 0
+			? innerBlocks.map(serializeBlockTree)
+			: blocksAttributesArray,
+		[innerBlocks, blocksAttributesArray],
+	);
 	useRebuildChangeField(
-		blocksAttributesArray,
+		rebuildSnapshot,
 		selectedFields,
 		"cart",
 		emptyTaxonomies,
@@ -144,6 +153,15 @@ export default function Edit({
 		<>
 			<InspectorControls>
 				<PanelBody title={__("Cart setting", "itmaroon-ec-relate-blocks")}>
+					<SelectControl
+						label={__("Scrolling", "itmaroon-ec-relate-blocks")}
+						value={attributes.scrollMode ?? "internal"}
+						options={[
+							{ label: __("Inside cart", "itmaroon-ec-relate-blocks"), value: "internal" },
+							{ label: __("Use parent group", "itmaroon-ec-relate-blocks"), value: "content" },
+						]}
+						onChange={(value: string) => setAttributes({ scrollMode: value === "content" ? "content" : undefined })}
+					/>
 					<ShopifyFieldSelector
 						fieldType="cart"
 						selectedFields={selectedFields}

@@ -1,0 +1,25 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const ts=require('typescript');
+const {JSDOM}=require('jsdom');
+test('cart announcements preserve grid child indexes and reuse an accessible region',()=>{
+ const dom=new JSDOM('<form><div id="title"></div><div id="image"></div><div id="buttons"></div></form>');
+ global.window=dom.window;global.document=dom.window.document;
+ const $=require('jquery');
+ const source=fs.readFileSync(path.join(__dirname,'../src/blocks/cart-block/view.ts'),'utf8');
+ const fn=source.slice(source.indexOf('function getStatusRegion('),source.indexOf('\nfunction announce('));
+ const compiled=ts.transpileModule(fn,{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText;
+ const getRegion=new Function('$',compiled+';return getStatusRegion;')($);
+ const form=dom.window.document.querySelector('form');
+ const original=Array.from(form.children);
+ const region=getRegion($(form));
+ assert.deepEqual(Array.from(form.children).slice(0,original.length),original);
+ assert.equal(region[0].getAttribute('role'),'status');
+ assert.equal(region[0].getAttribute('aria-live'),'polite');
+ assert.equal(region[0].style.position,'absolute');
+ assert.equal(getRegion($(form))[0],region[0]);
+ assert.equal(form.querySelectorAll('.itmar-cart-status').length,1);
+ dom.window.close();
+});

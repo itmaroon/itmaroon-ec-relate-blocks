@@ -4,7 +4,7 @@ declare module "*.scss" {
 }
 
 declare module "*.svg" {
-	export const ReactComponent: (props: Record<string, unknown>) => unknown;
+	export const ReactComponent: import("react").ComponentType<import("react").SVGProps<SVGSVGElement>>;
 	const src: string;
 	export default src;
 }
@@ -52,6 +52,22 @@ declare module "@wordpress/components" {
 	export const PanelBody: any;
 	export const PanelRow: any;
 	export const RangeControl: any;
+	export const SelectControl: import("react").ComponentType<{
+		label?: import("react").ReactNode;
+		value?: string;
+		options: readonly { label: string; value: string; disabled?: boolean }[];
+		onChange: (value: string) => void;
+		disabled?: boolean;
+		help?: import("react").ReactNode;
+	}>;
+	export const ToggleControl: import("react").ComponentType<{
+		className?: string;
+		label: import("react").ReactNode;
+		checked?: boolean;
+		onChange: (checked: boolean) => void;
+		disabled?: boolean;
+		help?: import("react").ReactNode;
+	}>;
 	export const Spinner: any;
 	export const TextControl: any;
 }
@@ -75,17 +91,6 @@ declare module "@wordpress/data" {
 	export const dispatch: any;
 	export const useDispatch: any;
 	export const useSelect: any;
-}
-
-declare module "itmar-block-packages" {
-	export const ArchiveSelectControl: any;
-	export const createBlockTree: any;
-	export const registerPickup: any;
-	export const sendRegistrationRequest: any;
-	export const serializeBlockTree: any;
-	export const setState: any;
-	export const subscribe: any;
-	export const useRebuildChangeField: any;
 }
 
 declare const itmar_option: {

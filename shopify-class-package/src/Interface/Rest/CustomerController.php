@@ -118,8 +118,8 @@ final class CustomerController extends BaseController
     {
         try {
             $p = $request->get_json_params() ?: [];
-            $shopId = sanitize_text_field((string) ($p['shop_id'] ?? ''));
-            $clientId = sanitize_text_field((string) ($p['client_id'] ?? ''));
+            $shopId = (string)get_option(\Itmar\ShopifyClassPackage\Support\SiteSettings::SHOP_ID,'');
+            $clientId = (string)get_option(\Itmar\ShopifyClassPackage\Support\SiteSettings::CUSTOMER_CLIENT,'');
             $userMail = sanitize_email((string) ($p['user_mail'] ?? ''));
             // Shopify に登録するコールバック先はサイトごとに1つへ固定する。
             // クライアント入力を採用せず、認証後の遷移先は return_url として別管理する。
@@ -689,8 +689,8 @@ final class CustomerController extends BaseController
 
             // Shopifyの認証情報はブラウザーから受け取らず、ログインユーザーの暗号化済みセッションを使う。
             $session = $wp_user_id ? TokenVault::getCustomerSession($wp_user_id) : [];
-            $shop_id = sanitize_text_field((string) (($session['shop_id'] ?? '') ?: ($params['shop_id'] ?? '')));
-            $client_id = sanitize_text_field((string) (($session['client_id'] ?? '') ?: ($params['client_id'] ?? '')));
+            $shop_id = (string)get_option(\Itmar\ShopifyClassPackage\Support\SiteSettings::SHOP_ID,'');
+            $client_id = (string)get_option(\Itmar\ShopifyClassPackage\Support\SiteSettings::CUSTOMER_CLIENT,'');
             $customer_token = (string) ($session['access_token'] ?? '');
             $shop_domain = sanitize_text_field((string) get_option('shopify_shop_domain', ''));
 

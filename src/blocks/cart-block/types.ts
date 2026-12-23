@@ -7,6 +7,7 @@ export interface CartField {
 export type SerializedBlock = Record<string, unknown>;
 
 export interface CartBlockAttributes {
+	scrollMode?: "content";
 	storefrontToken?: string;
 	selectedFields: CartField[];
 	numberOfItems: number;
